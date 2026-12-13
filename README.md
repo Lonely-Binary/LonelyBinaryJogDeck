@@ -118,6 +118,82 @@ JogDeck has no power switch, so on battery your sketch should sleep when nobody 
 - DOWN cannot wake it: deep sleep only listens to GPIO0 - GPIO21, and DOWN is on GPIO42.
 - Sleep still uses a little current. Unplug the battery if you put JogDeck away for long.
 
+## Settings page
+
+Programs with things to set (a city, radio stations, timer lengths, pictures) get a web page for
+them on your phone. The first time, JogDeck opens its own Wi-Fi, **JogDeck-XXXX**: scan the code on
+the screen, join it, and the page opens by itself. Pick your home Wi-Fi there and fill in the
+settings. After that the page is at **http://jogdeck.local** (or the address on the screen) on your
+home Wi-Fi. The Wi-Fi is shared by all programs, so you type it in only once. Up to 5 networks
+are kept (home, office, a phone hotspot): JogDeck joins the first one in the list it can see, and
+the page lets you add, forget and reorder them. Passwords are never shown again.
+
+```cpp
+#include <LonelyBinaryJogDeck.h>
+#include <JogDeckSettings.h>
+
+JogDeckSettings settings("Weather");           // the title of the page
+
+void setup() {
+  JogDeck.begin();
+  settings.text("city", "City", "Sydney", "The weather of which place");
+  settings.number("every", "Update every (minutes)", 15, 5, 120);
+  settings.begin();                            // join Wi-Fi, or open JogDeck-XXXX
+}
+
+void loop() {
+  settings.loop();                             // call it every loop()
+  if (!settings.online() && settings.screenChanged()) settings.drawScreen();
+  if (settings.changed()) Serial.println(settings.get("city"));
+}
+```
+
+| Field | On the page |
+|---|---|
+| `text(key, label, default, help)` | one line of text |
+| `secret(key, label, help)` | a password or API key, never shown again |
+| `number(key, label, default, min, max, help)` | a whole number |
+| `toggle(key, label, default, help)` | on / off |
+| `choice(key, label, "A\|B\|C", defaultIndex, help)` | one of a list |
+| `list(key, label, defaultLines, help)` | many lines, e.g. `BBC \| http://...` each |
+| `files(key, label, "/pictures", ".bmp,.png", help)` | upload files to LittleFS |
+| `rows(key, label, "symbol:upper:7\|type:choice:Crypto,Stock\|on:toggle", def, maxRows, help)` | a list edited row by row: move up/down, switch on/off, delete, add |
+
+`help` can be left out. Read the values with `get(key)`, `getInt(key)` and `getBool(key)`; a list
+with `lines(key)` and `line(key, i)`, and `line(key, i, 1)` is the part after the first `|`.
+`fileCount(key)`, `file(key, i)` and `settings.files().open(...)` read the uploaded files.
+A rows field is kept as lines like `BTC | Crypto | 1`, so `lines(key)` and `line(key, i, part)` read
+it; `rowOn(key, i)` is its on/off switch. Column kinds: `text:20`, `upper:7` (capitals), `choice:A,B`,
+`toggle`, `number:0,100`. `rowsHint(key, "BTC,ETH")` adds one-tap suggestions and
+`rowsGuess(key, "Crypto=BTC,ETH;Stock=*")` picks the first choice for a new row from its first column.
+The page sends files in 32 KB pieces, so photos of several MB work. From a computer, a small file
+can also go up in one go: `curl -F "f=@pic.png" "http://jogdeck.local/u?k=pictures"`.
+`set(key, value)` keeps a value from the program itself, such as the last station.
+
+| | |
+|---|---|
+| `settings.begin()` | join the saved Wi-Fi (up to 10 s); otherwise open the setup network |
+| `settings.load()` | only read the values, no Wi-Fi: for programs that need no internet |
+| `settings.openSetup()` | open JogDeck-XXXX now, from a menu |
+| `settings.forgetWifi()` | forget all saved Wi-Fi networks and open setup |
+| `settings.end()` | Wi-Fi off, to save battery |
+| `settings.online()`, `setupOpen()` | where it is |
+| `settings.changed()` / `onChange(fn)` | the page saved something |
+| `settings.showAddress()` | a "SETTINGS" menu item in one call: the code, the IP number and jogdeck.local, until the wheel moves |
+| `settings.drawScreen()` | the code and two lines of text, ready made |
+| `settings.drawQr(x, y)`, `message(1)`, `message(2)` | the same parts, to draw in your own style |
+
+**Finding the page later:** give your menu a SETTINGS item that calls `settings.showAddress()`.
+It shows the IP number (Android phones often cannot open `.local` names) and a code that opens
+it; the IP is also printed on Serial when the Wi-Fi connects.
+
+**Back to setup:** hold the wheel in while JogDeck starts (switching on or RESET, not waking from
+sleep), or let your program call `settings.openSetup()`, as `06_Settings` does on a long press.
+
+The files go to LittleFS in the partition the **16M Flash (3MB APP/9.9MB FATFS)** scheme calls
+`ffat`; it is formatted the first time a program with a `files` field starts. Wi-Fi and values are
+kept in flash (NVS) and survive new uploads.
+
 ## LVGL
 
 With [Lonely Binary LVGL](https://github.com/Lonely-Binary/LonelyBinaryLVGL) installed, the wheel
@@ -143,7 +219,7 @@ press in again when you are done.
 
 ## Examples
 
-`01_Hello`, `02_Sounds`, `03_Battery`, `04_Sleep`, `05_LVGL`: **File > Examples > Lonely Binary
+`01_Hello`, `02_Sounds`, `03_Battery`, `04_Sleep`, `05_LVGL`, `06_Settings`: **File > Examples > Lonely Binary
 JogDeck**.
 
 ## License
