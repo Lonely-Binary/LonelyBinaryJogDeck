@@ -22,6 +22,18 @@ Arduino library, written the Python way (`batteryVolts()` is `battery_volts()`).
 
    This also installs the Lonely Binary Display library, which drives the screen.
 
+3. **Installing runs nothing**, so the screen stays dark. The board runs
+   `main.py` when it starts, so copy an example to it under that name, then
+   press RESET on the board:
+
+   ```bash
+   mpremote cp examples/04_speaker.py :main.py
+   ```
+
+   Run this in the `micropython` folder of this repository. You should see
+   eight bars: push the wheel up or down to hear a note, press it in to play
+   them all.
+
 Without `mip`, copy these files to the `lib` folder on the board: `jogdeck.py`
 from here, and `lb_display.py`, `lb_panels.py` and `st77xx.py` from
 [LonelyBinaryDisplay/micropython](https://github.com/Lonely-Binary/LonelyBinaryDisplay/tree/main/micropython).
