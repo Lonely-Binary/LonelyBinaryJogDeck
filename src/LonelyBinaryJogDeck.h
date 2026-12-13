@@ -1,0 +1,121 @@
+/*
+  LonelyBinaryJogDeck - every part of JogDeck, in one line each.
+
+      #include <LonelyBinaryJogDeck.h>
+
+      void setup() {
+        JogDeck.begin();
+        JogDeck.display.fillScreen(LB_BLACK);
+        JogDeck.display.setTextColor(LB_WHITE);
+        JogDeck.display.drawString("Hello", 10, 10);
+        JogDeck.display.flush();
+      }
+
+      void loop() {
+        if (JogDeck.jog() == JOG_UP)  JogDeck.speaker.tone(880, 100);
+        if (JogDeck.idle() > 60000)   JogDeck.sleep();
+      }
+
+  JogDeck.display is an LB_Display from the Lonely Binary Display library, so
+  everything that library can draw works here.
+
+  MIT License - Lonely Binary
+*/
+#ifndef LONELY_BINARY_JOGDECK_H
+#define LONELY_BINARY_JOGDECK_H
+
+#include <Arduino.h>
+#include <LonelyBinaryDisplay.h>
+#include "JogDeckSpeaker.h"
+
+// ── The wiring ───────────────────────────────────────────────────────────────
+#define JOGDECK_PIN_CS        10
+#define JOGDECK_PIN_DC        9
+#define JOGDECK_PIN_RST       13
+#define JOGDECK_PIN_MOSI      11
+#define JOGDECK_PIN_SCLK      12
+#define JOGDECK_PIN_BL        8      // the screen's light, on when LOW
+#define JOGDECK_PIN_UP        1
+#define JOGDECK_PIN_DOWN      42
+#define JOGDECK_PIN_CENTER    2
+#define JOGDECK_PIN_BATTERY   6      // half the battery voltage
+#define JOGDECK_PIN_CHARGING  14     // LOW while charging
+#define JOGDECK_PIN_RGB       48     // the light on the ESP32-S3 board
+
+// What the wheel did
+enum JogEvent {
+  JOG_NONE,
+  JOG_UP,        // pushed up; repeats while you hold it there
+  JOG_DOWN,      // pushed down; repeats while you hold it there
+  JOG_CENTER,    // pressed in and let go
+  JOG_HOLD,      // pressed in and held
+};
+
+// What ended the last sleep
+enum JogWake {
+  WOKE_NOT,      // it did not sleep: power on, upload or reset
+  WOKE_UP,
+  WOKE_CENTER,
+  WOKE_TIMER,    // the time given to sleep() was over
+};
+
+class JogDeckClass {
+ public:
+  LB_Display     display;
+  JogDeckSpeaker speaker;
+
+  JogDeckClass() : display(LB_NARROW_225) {}
+
+  // Start everything. Call it first in setup().
+  // rotation: 1, or 3 if you hold the board the other way round.
+  // Returns false if the screen did not start.
+  bool begin(uint8_t rotation = 1);
+
+  // ── Wheel ──────────────────────────────────────────────────────────────
+  // What happened since the last call. Never waits: call it on every loop().
+  JogEvent jog();
+  // Milliseconds since the wheel was last touched
+  uint32_t idle();
+  // Count from zero again, for example while music plays
+  void stayAwake() { _lastTouch = millis(); }
+
+  // ── Lights ─────────────────────────────────────────────────────────────
+  // The light of the screen, 0 (off) to 100
+  void brightness(uint8_t percent);
+  uint8_t brightness() const { return _brightness; }
+  // The RGB light on the ESP32-S3 board, 0 - 255 each. rgb(0, 0, 0) is off.
+  void rgb(uint8_t red, uint8_t green, uint8_t blue);
+
+  // ── Battery ────────────────────────────────────────────────────────────
+  // With USB in and no battery, these show the charger and not a battery.
+  float batteryVolts();
+  int   batteryPercent();      // a rough guess, from the voltage
+  bool  charging();
+
+  // ── Sleep ──────────────────────────────────────────────────────────────
+  // Switch off what can be switched off, and stop. Pressing the wheel in or
+  // pushing it UP wakes it (DOWN cannot), and so does the time, if you give
+  // one. The sketch then starts again from setup(); only RTC_DATA_ATTR
+  // variables keep their values. This function does not return.
+  void sleep(uint32_t wakeAfterSeconds = 0);
+  // After begin(): what woke us, and how long we slept
+  JogWake  wokeBy() const { return _wokeBy; }
+  uint32_t sleptSeconds() const { return _slept; }
+
+ private:
+  void unlockPins();
+
+  uint8_t  _brightness = 100;
+  JogWake  _wokeBy = WOKE_NOT;
+  uint32_t _slept = 0;
+
+  uint32_t _lastTouch = 0;
+  uint8_t  _candidate = 0, _pressed = 0;       // the pin in use, 0 = none
+  uint32_t _candidateAt = 0, _pressedAt = 0, _nextRepeat = 0;
+  bool     _held = false;
+  bool     _ignore = true;                     // until the wheel is let go once
+};
+
+extern JogDeckClass JogDeck;
+
+#endif  // LONELY_BINARY_JOGDECK_H

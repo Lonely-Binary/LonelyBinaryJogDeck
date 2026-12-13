@@ -1,0 +1,9 @@
+{
+  "urls": [
+    ["jogdeck.py", "github:Lonely-Binary/LonelyBinaryJogDeck/micropython/jogdeck.py"]
+  ],
+  "deps": [
+    ["github:Lonely-Binary/LonelyBinaryDisplay/micropython", "main"]
+  ],
+  "version": "0.1.0"
+}
