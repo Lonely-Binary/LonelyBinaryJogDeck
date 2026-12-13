@@ -13,6 +13,7 @@
 
       void loop() {
         if (JogDeck.jog() == JOG_UP)  JogDeck.speaker.tone(880, 100);
+        if (JogDeck.held(JOG_DOWN))   doWhileHeld();
         if (JogDeck.idle() > 60000)   JogDeck.sleep();
       }
 
@@ -74,6 +75,12 @@ class JogDeckClass {
   // ── Wheel ──────────────────────────────────────────────────────────────
   // What happened since the last call. Never waits: call it on every loop().
   JogEvent jog();
+  // Is it held there right now? JOG_UP, JOG_DOWN or JOG_CENTER (JOG_HOLD
+  // means the same as JOG_CENTER). For things that go on while you hold:
+  //     if (JogDeck.held(JOG_DOWN)) reelIn();
+  // A change counts at once and the 20 ms after it are ignored, so it never
+  // bounces and even a quick flick is seen. Works with or without jog().
+  bool held(JogEvent where);
   // Milliseconds since the wheel was last touched
   uint32_t idle();
   // Count from zero again, for example while music plays
@@ -114,6 +121,8 @@ class JogDeckClass {
   uint32_t _candidateAt = 0, _pressedAt = 0, _nextRepeat = 0;
   bool     _held = false;
   bool     _ignore = true;                     // until the wheel is let go once
+  bool     _heldNow[3] = {false, false, false}; // held(): up, down, center
+  uint32_t _heldAt[3] = {0, 0, 0};
 };
 
 extern JogDeckClass JogDeck;

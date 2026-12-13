@@ -91,6 +91,27 @@ JogEvent JogDeckClass::jog() {
   return JOG_NONE;
 }
 
+bool JogDeckClass::held(JogEvent where) {
+  const uint32_t DEBOUNCE_MS = 20;
+  int i;
+  uint8_t pin;
+  switch (where) {
+    case JOG_UP:   i = 0; pin = JOGDECK_PIN_UP;     break;
+    case JOG_DOWN: i = 1; pin = JOGDECK_PIN_DOWN;   break;
+    case JOG_CENTER:
+    case JOG_HOLD: i = 2; pin = JOGDECK_PIN_CENTER; break;
+    default:       return false;
+  }
+  uint32_t now = millis();
+  bool on = digitalRead(pin);
+  if (on) _lastTouch = now;
+  if (on != _heldNow[i] && now - _heldAt[i] >= DEBOUNCE_MS) {
+    _heldNow[i] = on;
+    _heldAt[i] = now;
+  }
+  return _heldNow[i];
+}
+
 uint32_t JogDeckClass::idle() {
   if (digitalRead(JOGDECK_PIN_UP) || digitalRead(JOGDECK_PIN_DOWN) || digitalRead(JOGDECK_PIN_CENTER)) {
     _lastTouch = millis();

@@ -639,6 +639,8 @@ class JogDeck:
         self._next_repeat = 0
         self._held = False
         self._ignore = True               # until the wheel is let go once
+        self._held_now = {UP: False, DOWN: False, CENTER: False}
+        self._held_at = {UP: 0, DOWN: 0, CENTER: 0}
 
     def begin(self, rotation=1):
         """Start everything. rotation: 1, or 3 if you hold the board the other
@@ -713,6 +715,25 @@ class JogDeck:
             self._next_repeat = time.ticks_add(now, _REPEAT)
             return self._pressed
         return None
+
+    def held(self, where):
+        """True while the wheel is held at UP, DOWN or CENTER (HOLD means
+        CENTER). Debounced: a change counts at once, the 20 ms after it are
+        ignored. Does not use up the events of jog()."""
+        if where == HOLD:
+            where = CENTER
+        pin = {UP: self._up, DOWN: self._down, CENTER: self._center}.get(where)
+        if pin is None:
+            return False
+        now = time.ticks_ms()
+        on = bool(pin())
+        if on:
+            self._last_touch = now
+        if (on != self._held_now[where]
+                and time.ticks_diff(now, self._held_at[where]) >= _DEBOUNCE):
+            self._held_now[where] = on
+            self._held_at[where] = now
+        return self._held_now[where]
 
     def idle(self):
         """Milliseconds since the wheel was last touched."""

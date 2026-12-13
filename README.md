@@ -3,6 +3,10 @@
 Every part of [JogDeck](https://github.com/Lonely-Binary/ESP32-S3-JogDeck) in one line of code:
 the long screen, the jog wheel, the speaker, the battery, the RGB light and sleep.
 
+This is the library. For the JogDeck board itself (how to plug in the ESP32-S3, the examples and
+projects, the 3D-printed case and flashing from the browser), see
+[ESP32-S3-JogDeck](https://github.com/Lonely-Binary/ESP32-S3-JogDeck).
+
 ```cpp
 #include <LonelyBinaryJogDeck.h>
 
@@ -56,6 +60,14 @@ pixels. Drawing goes into memory first; `flush()` shows the finished picture, so
 | `JOG_CENTER` | pressed in and let go |
 | `JOG_HOLD` | pressed in and held |
 | `JOG_NONE` | nothing |
+
+For things that go on while you hold the wheel, ask `JogDeck.held(JOG_UP)`, `held(JOG_DOWN)` or
+`held(JOG_CENTER)`: `true` while it is held there, debounced. It does not use up the events of
+`jog()`, so you can use both.
+
+```cpp
+if (JogDeck.held(JOG_DOWN)) reelIn();
+```
 
 `JogDeck.idle()` is the time since the last touch in milliseconds. `JogDeck.stayAwake()` starts it
 from zero again.

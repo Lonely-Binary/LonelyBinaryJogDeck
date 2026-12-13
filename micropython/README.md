@@ -4,6 +4,10 @@ Every part of JogDeck in one line each: the screen, the wheel, the speaker, the
 battery, the RGB light and deep sleep. The functions are the same as in the
 Arduino library, written the Python way (`batteryVolts()` is `battery_volts()`).
 
+This is the library. For the JogDeck board itself (how to plug in the ESP32-S3, the examples and
+projects, the 3D-printed case and flashing from the browser), see
+[ESP32-S3-JogDeck](https://github.com/Lonely-Binary/ESP32-S3-JogDeck).
+
 ## Install
 
 1. Put MicroPython on the ESP32-S3: open
@@ -79,6 +83,7 @@ Save it on the board as `main.py` and it starts by itself. The
 | `deck.canvas()` | A picture in memory to draw on. Nothing is visible until `canvas.flush()` |
 | `deck.display` | The screen itself, an `LBDisplay`. `deck.display.gfx()` draws without `flush()` |
 | `deck.jog()` | `UP`, `DOWN`, `CENTER`, `HOLD` or `None`. Never waits, so call it often |
+| `deck.held(DOWN)` | `True` while the wheel is held at `UP`, `DOWN` or `CENTER`. Debounced, and it leaves `jog()` alone |
 | `deck.idle()` | Milliseconds since the wheel was last touched |
 | `deck.stay_awake()` | Lets `idle()` count from zero again |
 | `deck.brightness(percent)` | The light of the screen, 0 to 100 |
