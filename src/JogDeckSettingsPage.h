@@ -20,6 +20,8 @@ section{background:#fff;border-radius:12px;padding:16px;margin:14px 0;box-shadow
 h2{font-size:13px;margin:0 0 4px;color:#117A80;text-transform:uppercase;letter-spacing:.06em}
 label{display:block;font-weight:600;margin:16px 0 4px}
 .h{font-size:13px;color:#5E6E6E;margin:0 0 6px}
+.h a{color:#117A80;word-break:break-all}
+.need{border:2px solid #E0A100;background:#FFFBEF}
 input,select,textarea{width:100%;font:inherit;padding:11px 12px;border:1px solid #CCD6D6;border-radius:8px;background:#fff;color:inherit}
 textarea{font:14px/1.45 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
 input:focus,select:focus,textarea:focus{outline:2px solid #14898F;outline-offset:-1px}
@@ -71,6 +73,7 @@ footer{text-align:center;color:#8A9696;font-size:12px;padding:0 0 24px}
 <footer>Lonely Binary JogDeck</footer>
 <script>
 const $=s=>document.querySelector(s),O='\x01';
+function help(t){const d=E('div',{className:'h'});t.split(/(https?:\/\/[^\s]+)/).forEach((p,i)=>{if(i%2){const m=p.match(/^(.*?)([.,;:!?)]*)$/);d.append(E('a',{href:m[1],target:'_blank',rel:'noopener',textContent:m[1]}),m[2])}else if(p)d.append(p)});return d}
 function E(t,a,...c){const e=document.createElement(t);for(const k in a||{})e[k]=a[k];e.append(...c);return e}
 const J=(u,o)=>fetch(u,o).then(r=>r.json()),wait=t=>new Promise(r=>setTimeout(r,t));
 const piece=(k,file,at)=>new Promise((ok,no)=>{const x=new XMLHttpRequest(),b=file.slice(at,at+32768);x.open('POST','/u');x.timeout=20000;
@@ -132,18 +135,18 @@ function fields(){
  const b=$('#fl');b.innerHTML='';$('#fs').hidden=$('#sv').hidden=!C.f.length;
  for(const f of C.f){
   const id='f_'+f.k;let e;
-  if(f.t=='toggle'){b.append(E('label',{className:'sw',htmlFor:id},f.l,E('input',{type:'checkbox',id,checked:!!f.v})));if(f.h)b.append(E('div',{className:'h'},f.h));continue}
+  if(f.t=='toggle'){b.append(E('label',{className:'sw',htmlFor:id},f.l,E('input',{type:'checkbox',id,checked:!!f.v})));if(f.h)b.append(help(f.h));continue}
   if(f.t=='number')e=E('input',{id,type:'number',min:f.min,max:f.max,value:f.v,inputMode:'numeric'});
   else if(f.t=='choice'){e=E('select',{id});f.o.forEach((o,i)=>e.append(E('option',{value:i,textContent:o,selected:i==f.v})))}
   else if(f.t=='list')e=E('textarea',{id,value:f.v,rows:Math.min(14,Math.max(4,f.v.split('\n').length+1)),spellcheck:false,autocapitalize:'none'});
-  else if(f.t=='secret')e=eye(E('input',{id,type:'password',autocomplete:'off',placeholder:f.set?'Saved - leave empty to keep it':''}));
+  else if(f.t=='secret')e=eye(E('input',{id,type:'password',autocomplete:'off',placeholder:f.set?'Saved - leave empty to keep it':'Not set yet',className:f.set?'':'need'}));
   else if(f.t=='files')e=filesBox(f);
   else if(f.t=='rows')e=rowsBox(f);
   else if(f.t=='time')e=E('input',{id,type:'time',value:f.v,step:60});
   else if(f.t=='datetime')e=dateBox(f);
   else if(f.t=='picks')e=picksBox(f);
   else e=E('input',{id,value:f.v,autocomplete:'off'});
-  b.append(E('label',{htmlFor:id},f.l));if(f.h)b.append(E('div',{className:'h'},f.h));b.append(e);
+  b.append(E('label',{htmlFor:id},f.l));if(f.h)b.append(help(f.h));b.append(e);
  }
 }
 function rowsBox(f){
