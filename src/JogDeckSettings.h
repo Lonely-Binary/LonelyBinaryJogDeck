@@ -42,6 +42,23 @@
                                                   a list edited row by row:
                                                   reorder, switch on/off,
                                                   delete, add (see Rows)
+    time(key, label, "07:00", help)               a time of day, picked: "HH:MM" (24 h)
+    dateTime(key, label, help)                    a date and time, picked (the
+                                                  phone's own time to start with,
+                                                  and a "Use this phone's time"
+                                                  button). Kept as UTC Unix time
+                                                  in digits, and the phone's zone
+                                                  name in key + "tz"; empty until
+                                                  set. Use it once, then set(key, "").
+    picks(key, label, "Option A|Option B", defaultLines, maxItems, help)
+                                                  a list where each item is picked
+                                                  from the options and can be
+                                                  renamed. Kept as lines
+                                                  "Name | optionIndex": line(key, i, 0)
+                                                  is the name, line(key, i, 1).toInt()
+                                                  the option. Blank name: the
+                                                  option's short name ("UTC+10 Sydney,
+                                                  Melbourne" -> "Sydney").
     rowsHint(key, "BTC,ETH,SOL")                  one-tap suggestions to add
     rowsGuess(key, "Crypto=BTC,ETH;Stock=*")      fills a row's first choice
                                                   from its first column
@@ -161,6 +178,10 @@ class JogDeckSettings {
   void rows(const char *key, const char *label, const char *columns, const char *def = "", int maxRows = 20,
             const char *help = nullptr);
   void rowsHint(const char *key, const char *hints);
+  void time(const char *key, const char *label, const char *def = "07:00", const char *help = nullptr);
+  void dateTime(const char *key, const char *label, const char *help = nullptr);
+  void picks(const char *key, const char *label, const char *options, const char *def = "", int maxItems = 10,
+             const char *help = nullptr);
   void rowsGuess(const char *key, const char *guess);
 
   // ── Values ────────────────────────────────────────────────────────────
@@ -201,7 +222,7 @@ class JogDeckSettings {
   const char *message(int which);
 
  private:
-  enum Type : uint8_t { T_TEXT, T_SECRET, T_NUMBER, T_TOGGLE, T_CHOICE, T_LIST, T_FILES, T_ROWS };
+  enum Type : uint8_t { T_TEXT, T_SECRET, T_NUMBER, T_TOGGLE, T_CHOICE, T_LIST, T_FILES, T_ROWS, T_TIME, T_DATETIME, T_PICKS };
   struct Field {
     const char *key, *label, *help, *extra, *accept, *hint, *guess;
     Type type;
@@ -221,6 +242,7 @@ class JogDeckSettings {
   void   updateScreenText();
   void   makeQr(const char *text);
   String cleanRows(const Field &f, const String &in);
+  String cleanPicks(const Field &f, const String &in);
   // Wi-Fi networks
   void   loadNets();
   void   saveNets();

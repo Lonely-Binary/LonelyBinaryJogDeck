@@ -132,6 +132,67 @@ void JogDeckSettings::rows(const char *key, const char *label, const char *colum
   Field *f = add(key, label, help, T_ROWS);
   f->extra = def; f->accept = columns; f->max = maxRows > 0 ? maxRows : 20;
 }
+void JogDeckSettings::time(const char *key, const char *label, const char *def, const char *help) {
+  add(key, label, help, T_TIME)->extra = def;
+}
+void JogDeckSettings::dateTime(const char *key, const char *label, const char *help) {
+  add(key, label, help, T_DATETIME)->extra = "";
+}
+void JogDeckSettings::picks(const char *key, const char *label, const char *options, const char *def, int maxItems,
+                            const char *help) {
+  Field *f = add(key, label, help, T_PICKS);
+  f->extra = def; f->accept = options; f->max = maxItems > 0 ? maxItems : 10;
+}
+
+// "UTC+10 Sydney, Melbourne (summer time)" -> "Sydney"
+static String shortName(const String &option) {
+  String s = option;
+  s.trim();
+  if (s.startsWith("UTC") || s.startsWith("GMT")) {
+    int sp = s.indexOf(' ');
+    if (sp > 0) s = s.substring(sp + 1);
+  }
+  int cut = s.length();
+  for (char ch : {',', '(', '/'}) { int i = s.indexOf(ch); if (i >= 0 && i < cut) cut = i; }
+  s = s.substring(0, cut);
+  s.trim();
+  return s.length() ? s : option;
+}
+
+// Each line "Name | index": the index kept in range, the name without "|",
+// at most 24 characters, or the option's short name if empty.
+String JogDeckSettings::cleanPicks(const Field &f, const String &in) {
+  String opts[64];
+  int no = 0;
+  for (const char *s = f.accept; s && *s && no < 64;) {
+    const char *bar = strchr(s, '|');
+    opts[no] = String(s).substring(0, bar ? bar - s : strlen(s));
+    opts[no++].trim();
+    if (!bar) break;
+    s = bar + 1;
+  }
+  String out;
+  int kept = 0, start = 0;
+  while (start <= (int)in.length() && kept < f.max && no) {
+    int end = in.indexOf('\n', start);
+    if (end < 0) end = in.length();
+    String l = in.substring(start, end);
+    start = end + 1;
+    l.trim();
+    if (!l.length()) continue;
+    int bar = l.lastIndexOf('|');
+    String name = bar < 0 ? l : l.substring(0, bar);
+    int idx = bar < 0 ? 0 : constrain(l.substring(bar + 1).toInt(), 0L, (long)no - 1);
+    name.replace("|", "");
+    name.trim();
+    if (name.length() > 24) { name = name.substring(0, 24); name.trim(); }
+    if (!name.length()) name = shortName(opts[idx]);
+    if (kept++) out += '\n';
+    out += name + " | " + idx;
+  }
+  return out;
+}
+
 void JogDeckSettings::rowsHint(const char *key, const char *hints) {
   Field *f = find(key);
   if (f && f->type == T_ROWS) f->hint = hints;
@@ -732,7 +793,8 @@ void JogDeckSettings::sendConfig() {
   o += ",\"f\":[";
   for (int i = 0; i < _count; i++) {
     Field &f = _fields[i];
-    static const char *types[] = {"text", "secret", "number", "toggle", "choice", "list", "files", "rows"};
+    static const char *types[] = {"text", "secret", "number", "toggle", "choice", "list", "files", "rows",
+                                  "time", "datetime", "picks"};
     if (i) o += ',';
     o += "{\"k\":"; json(o, f.key);
     o += ",\"t\":"; json(o, types[f.type]);
@@ -775,6 +837,22 @@ void JogDeckSettings::sendConfig() {
       }
     } else {
       o += ",\"v\":"; json(o, f.value);
+      if (f.type == T_PICKS) {
+        o += ",\"max\":"; o += f.max;
+        o += ",\"o\":[";
+        int n = 0;
+        for (const char *s = f.accept; s && *s; n++) {
+          const char *bar = strchr(s, '|');
+          String opt;
+          opt.concat(s, bar ? bar - s : strlen(s));
+          opt.trim();
+          if (n) o += ',';
+          json(o, opt);
+          if (!bar) break;
+          s = bar + 1;
+        }
+        o += ']';
+      }
       if (f.type == T_ROWS) {
         o += ",\"c\":"; json(o, f.accept);
         o += ",\"max\":"; o += f.max;
@@ -856,6 +934,30 @@ void JogDeckSettings::handleSave() {
       case T_CHOICE: v = String(max(0L, v.toInt())); break;
       case T_SECRET: if (!v.length()) continue; break;    // empty: keep the saved one
       case T_ROWS: v = cleanRows(f, v); break;
+      case T_PICKS: v = cleanPicks(f, v); break;
+      case T_TIME: {                                         // "7:5" -> "07:05"; nonsense: keep the old one
+        int colon = v.indexOf(':');
+        if (colon < 1) continue;
+        int hh = v.substring(0, colon).toInt(), mm = v.substring(colon + 1).toInt();
+        if (hh < 0 || hh > 23 || mm < 0 || mm > 59) continue;
+        char t[6];
+        snprintf(t, sizeof(t), "%02d:%02d", hh, mm);
+        v = t;
+        break;
+      }
+      case T_DATETIME: {                                     // digits only: UTC Unix time
+        String d;
+        for (char ch : v) if (isdigit((uint8_t)ch)) d += ch;
+        v = d.length() <= 12 ? d : String();
+        if (s.hasArg(String("z_") + f.key)) {                 // the phone's zone name, kept beside it
+          String z = s.arg(String("z_") + f.key).substring(0, 48);
+          Preferences p;
+          char k[16];
+          snprintf(k, sizeof(k), "%.13stz", f.key);
+          if (p.begin(_ns, false)) { p.putString(k, z); p.end(); }
+        }
+        break;
+      }
       default: break;
     }
     if (v.length() > MAX_TEXT) {

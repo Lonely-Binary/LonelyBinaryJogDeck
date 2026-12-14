@@ -157,6 +157,9 @@ void loop() {
 | `choice(key, label, "A\|B\|C", defaultIndex, help)` | one of a list |
 | `list(key, label, defaultLines, help)` | many lines, e.g. `BBC \| http://...` each |
 | `files(key, label, "/pictures", ".bmp,.png", help)` | upload files to LittleFS |
+| `time(key, label, "07:00", help)` | a time of day, picked; "HH:MM" |
+| `dateTime(key, label, help)` | a date and time, picked (the phone's time to start with); UTC Unix time in digits, zone name in key + "tz" |
+| `picks(key, label, "Option A\|Option B", def, maxItems, help)` | a list of items picked from the options and named; lines "Name \| index" |
 | `rows(key, label, "symbol:upper:7\|type:choice:Crypto,Stock\|on:toggle", def, maxRows, help)` | a list edited row by row: move up/down, switch on/off, delete, add |
 
 `help` can be left out. Read the values with `get(key)`, `getInt(key)` and `getBool(key)`; a list

@@ -31,7 +31,13 @@ button:active{background:#14898F}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #EDF1F1;font-size:15px;word-break:break-all}
 .row small{color:#5E6E6E;white-space:nowrap}
 .row .s{margin:0}
-#m{position:sticky;bottom:12px;margin:14px 0 0;padding:12px 14px;border-radius:10px;background:#1C2626;color:#fff;font-size:15px}
+#m{margin:14px 0 0;padding:12px 14px;border-radius:10px;background:#1C2626;color:#fff;font-size:15px}
+.bar{position:sticky;bottom:0;padding:10px 0 14px;background:linear-gradient(transparent,#F2F5F5 30%)}
+.lh{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.lh label{margin-bottom:4px}
+.lk{width:auto;padding:4px 2px;background:none;color:#117A80;font-size:14px}
+.pw{position:relative}.pw input{padding-right:70px}
+.eye{position:absolute;right:4px;top:4px;bottom:4px;width:auto;padding:0 12px;background:#E6F2F2;color:#117A80;font-size:13px}
+#wj{margin-top:14px}#wj:disabled{background:#9DBFC1}
 #m.bad{background:#8A2B2B}
 a{color:#117A80}
 footer{text-align:center;color:#8A9696;font-size:12px;padding:0 0 24px}
@@ -46,18 +52,21 @@ footer{text-align:center;color:#8A9696;font-size:12px;padding:0 0 24px}
 .chip{width:auto;padding:5px 12px;margin:8px 6px 0 0;border-radius:16px;background:#E6F2F2;color:#117A80;font-size:14px}
 .er{color:#8A2B2B;font-size:14px;margin-top:6px}
 .on{color:#117A80;font-size:13px;font-weight:600}
+.dt{display:flex;gap:8px}.dt input{flex:1;min-width:0}
+.pk{display:grid;grid-template-columns:1fr auto auto auto;gap:6px;padding:9px 0;border-bottom:1px solid #EDF1F1}
+.pk select{grid-column:1/-1}.pk input{min-width:0}
 </style></head><body>
 <header><div><h1 id=t>JogDeck</h1><p id=st>Loading&hellip;</p></div></header>
 <main><form id=F>
 <section><h2>Wi-Fi</h2>
 <div class=h>JogDeck joins the first one it can see, from the top.</div><div id=wl></div>
-<label for=ws id=wsl>Add a network</label><select id=ws></select>
+<div class=lh><label for=ws id=wsl>Add a network</label><button type=button class=lk id=rs>Scan again</button></div>
+<select id=ws></select>
 <input id=wo placeholder="Network name" autocomplete=off autocapitalize=none hidden style="margin-top:8px">
 <label for=wp>Password</label><input id=wp type=password autocomplete=off>
-<button type=button class=s id=rs>Scan again</button></section>
+<button type=button id=wj>Connect</button></section>
 <section id=fs hidden><h2>Settings</h2><div id=fl></div></section>
-<button id=sv>Save</button>
-<p id=m hidden></p>
+<div class=bar><p id=m hidden></p><button id=sv hidden>Save settings</button></div>
 </form></main>
 <footer>Lonely Binary JogDeck</footer>
 <script>
@@ -75,6 +84,10 @@ async function send(k,file){msg('Uploading '+file.name+'…');
   msg('Uploading '+file.name+' '+Math.round(at*100/file.size)+'%')}
 }
 let C={f:[]},nets=[];
+// a password box with a Show / Hide button
+function eye(i){const w=E('div',{className:'pw'}),b=E('button',{type:'button',className:'eye',textContent:'Show'});
+ b.onclick=()=>{const s=i.type=='password';i.type=s?'text':'password';b.textContent=s?'Hide':'Show'};
+ i.replaceWith?.call(i,w);w.append(i,b);return w}
 function msg(t,bad){const m=$('#m');m.textContent=t||'';m.className=bad?'bad':'';m.hidden=!t}
 function kb(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':(n/1048576).toFixed(1)+' MB'}
 async function load(){
@@ -106,7 +119,8 @@ function fillNets(){
  if(cur&&[...s.options].some(o=>o.value==cur))s.value=cur;wifiChange();
 }
 function wifiChange(){
- const v=$('#ws').value;$('#wo').hidden=v!=O;
+ const v=$('#ws').value;$('#wo').hidden=v!=O;$('#wj').disabled=!v;
+ $('#wj').textContent=v&&saved(v)&&v!=O?(v==C.ws&&C.on?'Update password':'Connect to '+v):'Connect';
  $('#wp').placeholder=v&&saved(v)?'Saved - leave empty to keep it':'Leave empty if it has none';
 }
 async function scan(again){
@@ -115,16 +129,19 @@ async function scan(again){
   await wait(1500)}
 }
 function fields(){
- const b=$('#fl');b.innerHTML='';$('#fs').hidden=!C.f.length;
+ const b=$('#fl');b.innerHTML='';$('#fs').hidden=$('#sv').hidden=!C.f.length;
  for(const f of C.f){
   const id='f_'+f.k;let e;
   if(f.t=='toggle'){b.append(E('label',{className:'sw',htmlFor:id},f.l,E('input',{type:'checkbox',id,checked:!!f.v})));if(f.h)b.append(E('div',{className:'h'},f.h));continue}
   if(f.t=='number')e=E('input',{id,type:'number',min:f.min,max:f.max,value:f.v,inputMode:'numeric'});
   else if(f.t=='choice'){e=E('select',{id});f.o.forEach((o,i)=>e.append(E('option',{value:i,textContent:o,selected:i==f.v})))}
   else if(f.t=='list')e=E('textarea',{id,value:f.v,rows:Math.min(14,Math.max(4,f.v.split('\n').length+1)),spellcheck:false,autocapitalize:'none'});
-  else if(f.t=='secret')e=E('input',{id,type:'password',autocomplete:'off',placeholder:f.set?'Saved - leave empty to keep it':''});
+  else if(f.t=='secret')e=eye(E('input',{id,type:'password',autocomplete:'off',placeholder:f.set?'Saved - leave empty to keep it':''}));
   else if(f.t=='files')e=filesBox(f);
   else if(f.t=='rows')e=rowsBox(f);
+  else if(f.t=='time')e=E('input',{id,type:'time',value:f.v,step:60});
+  else if(f.t=='datetime')e=dateBox(f);
+  else if(f.t=='picks')e=picksBox(f);
   else e=E('input',{id,value:f.v,autocomplete:'off'});
   b.append(E('label',{htmlFor:id},f.l));if(f.h)b.append(E('div',{className:'h'},f.h));b.append(e);
  }
@@ -165,6 +182,36 @@ function rowsBox(f){
  inp.onkeydown=ev=>{if(ev.key=='Enter'){ev.preventDefault();go()}};
  d.append(L,E('div',{className:'ad'},inp,ab),er,cnt,ch);draw();return d;
 }
+const p2=n=>String(n).padStart(2,'0');
+// date + time, the phone's own to start with; sent only once changed or the button is pressed
+function dateBox(f){
+ const d=E('div',{id:'f_'+f.k}),dt=E('input',{type:'date'}),tm=E('input',{type:'time',step:60});let set=false;
+ const now=()=>{const n=new Date();dt.value=n.getFullYear()+'-'+p2(n.getMonth()+1)+'-'+p2(n.getDate());tm.value=p2(n.getHours())+':'+p2(n.getMinutes())};
+ now();dt.onchange=tm.onchange=()=>set=true;
+ const b=E('button',{type:'button',className:'s',textContent:"Use this phone's time"});b.onclick=()=>{now();set=true;msg('Press Save settings to set it.')};
+ d.value=()=>{if(!set||!dt.value||!tm.value)return '';const[y,m,dd]=dt.value.split('-'),[h,mi]=tm.value.split(':');
+  return String(Math.round(new Date(+y,m-1,+dd,+h,+mi).getTime()/1000))};
+ d.append(E('div',{className:'dt'},dt,tm),b);return d;
+}
+// a list where each item is picked from the options, then named
+function picksBox(f){
+ const sh=o=>{let s=o.trim();if(/^(UTC|GMT)/.test(s)&&s.includes(' '))s=s.slice(s.indexOf(' ')+1);return s.split(/[,(\/]/)[0].trim()||o};
+ let R=f.v.split('\n').map(l=>l.trim()).filter(l=>l).map(l=>{const i=l.lastIndexOf('|');return[i<0?l:l.slice(0,i).trim(),i<0?0:+l.slice(i+1)||0]});
+ const d=E('div',{id:'f_'+f.k}),L=E('div'),cnt=E('small',{className:'h'});
+ d.value=()=>R.map(([n,i])=>(n.replace(/[|\n]/g,'').trim()||sh(f.o[i]))+' | '+i).join('\n');
+ const sel=v=>{const s=E('select');f.o.forEach((o,i)=>s.append(E('option',{value:i,textContent:o,selected:i==v})));return s};
+ function draw(){L.innerHTML='';
+  R.forEach((r,i)=>{const bt=(t,fn,dis)=>{const x=E('button',{type:'button',className:'ic',textContent:t,disabled:dis});x.onclick=()=>{fn();draw()};return x};
+   const s=sel(r[1]),n=E('input',{value:r[0]==sh(f.o[r[1]])?'':r[0],placeholder:sh(f.o[r[1]]),maxLength:24});
+   s.onchange=()=>{r[1]=+s.value;n.placeholder=sh(f.o[r[1]]);if(!n.value)r[0]=''};n.oninput=()=>r[0]=n.value;
+   L.append(E('div',{className:'pk'},s,n,bt('▲',()=>[R[i-1],R[i]]=[R[i],R[i-1]],!i),bt('▼',()=>[R[i+1],R[i]]=[R[i],R[i+1]],i==R.length-1),bt('✕',()=>R.splice(i,1))))});
+  if(!R.length)L.append(E('div',{className:'h'},'Nothing yet.'));
+  cnt.textContent=R.length+' of '+f.max;ad.disabled=R.length>=f.max;
+ }
+ const pick=sel(0),ad=E('button',{type:'button',className:'s',textContent:'Add'});
+ ad.onclick=()=>{if(R.length<f.max){R.push(['',+pick.value]);draw()}};
+ d.append(L,E('label',{},'Add'),pick,E('div',{},ad,' ',cnt));draw();return d;
+}
 function filesBox(f){
  const d=E('div',{id:'fb_'+f.k}),inp=E('input',{type:'file',multiple:true,accept:f.a||'',id:'f_'+f.k,style:'margin-top:6px'});
  for(const [n,s] of f.files){
@@ -187,17 +234,24 @@ function filesBox(f){
 async function save(ev){
  ev.preventDefault();const p=new URLSearchParams();
  for(const f of C.f){
-  if(f.t=='files')continue;const e=$('#f_'+f.k);const v=f.t=='toggle'?(e.checked?1:0):f.t=='rows'?e.value():e.value;
-  if(f.t=='secret'&&!v)continue;p.append('f_'+f.k,v);
+  if(f.t=='files')continue;const e=$('#f_'+f.k);const v=f.t=='toggle'?(e.checked?1:0):typeof e.value=='function'?e.value():e.value;
+  if((f.t=='secret'||f.t=='datetime')&&!v)continue;p.append('f_'+f.k,v);
+  if(f.t=='datetime')try{p.append('z_'+f.k,Intl.DateTimeFormat().resolvedOptions().timeZone||'')}catch(x){}
  }
- let s=$('#ws').value;if(s==O)s=$('#wo').value.trim();const pw=$('#wp').value,w=s&&(!saved(s)||pw||s!=C.ws);
- if(w&&!saved(s)&&C.wl.filter(x=>!x[1]).length>=5&&!confirm('5 networks are saved. Adding '+s+' forgets the last one in the list.'))return;
- if(w){p.append('ws',s);p.append('wp',pw)}
  msg('Saving…');
  try{const r=await J('/s',{method:'POST',body:p});if(!r.ok)throw r.e}
  catch(e){msg('Could not save'+(typeof e=='string'?': '+e:''),1);return}
- $('#wp').value='';
- if(!w){msg('Saved.');load();return}
+ msg('Saved.');load();
+}
+// The Wi-Fi card's own button: saves only the network, puts it first and joins it
+async function join(){
+ let s=$('#ws').value;if(s==O)s=$('#wo').value.trim();const pw=$('#wp').value;
+ if(!s){msg('Choose a network first',1);return}
+ if(!saved(s)&&C.wl.filter(x=>!x[1]).length>=5&&!confirm('5 networks are saved. Adding '+s+' forgets the last one in the list.'))return;
+ msg('Saving '+s+'…');
+ try{const r=await J('/s',{method:'POST',body:new URLSearchParams({ws:s,wp:pw})});if(!r.ok)throw r.e}
+ catch(e){msg('Could not save'+(typeof e=='string'?': '+e:''),1);return}
+ $('#wp').value='';$('#wp').type='password';$('#wp').nextSibling.textContent='Show';
  msg('Saved. JogDeck is joining '+s+'…');
  for(let i=0;i<20;i++){
   await wait(2000);
@@ -206,6 +260,7 @@ async function save(ev){
  }
  msg('JogDeck could not join '+s+'. Check the password and try again.',1);
 }
-$('#F').onsubmit=save;$('#ws').onchange=wifiChange;$('#rs').onclick=()=>{msg('');scan(1)};
+$('#F').onsubmit=save;$('#ws').onchange=wifiChange;$('#wj').onclick=join;eye($('#wp'));
+for(const i of ['#wp','#wo'])$(i).onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();join()}};$('#rs').onclick=()=>{msg('');scan(1)};
 load().then(()=>scan(0)).catch(()=>msg('JogDeck did not answer. Reload the page.',1));
 </script></body></html>)JDPAGE";
