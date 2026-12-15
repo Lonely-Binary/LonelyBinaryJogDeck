@@ -168,7 +168,9 @@ class DNSServer;
 
 class JogDeckSettings {
  public:
-  explicit JogDeckSettings(const char *program);
+  // program: the name on the page.  version: the program's own version, e.g. "1.2.0" (shown at the foot of the page)
+  explicit JogDeckSettings(const char *program, const char *version = nullptr);
+  const char *version() const { return _version; }
 
   // ── Fields ────────────────────────────────────────────────────────────
   void text(const char *key, const char *label, const char *def = "", const char *help = nullptr);
@@ -275,6 +277,7 @@ class JogDeckSettings {
   bool captive();
 
   const char *_program;
+  const char *_version;
   char        _ns[16];               // where this program's values are kept
   Field       _fields[JOGDECK_SETTINGS_MAX];
   uint8_t     _count = 0;

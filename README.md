@@ -134,7 +134,7 @@ phone's light or dark mode.
 #include <LonelyBinaryJogDeck.h>
 #include <JogDeckSettings.h>
 
-JogDeckSettings settings("Weather");           // the title of the page
+JogDeckSettings settings("Weather", "1.2.0");  // the title of the page, and your program's version (optional)
 
 void setup() {
   JogDeck.begin();
@@ -230,6 +230,10 @@ press in again when you are done.
 
 `01_Hello`, `02_Sounds`, `03_Battery`, `04_Sleep`, `05_LVGL`, `06_Settings`: **File > Examples > Lonely Binary
 JogDeck**.
+
+## Versions
+
+This library's history is in [CHANGELOG.md](CHANGELOG.md). Your sketch can check which version it was built with: `JOGDECK_LIBRARY_VERSION`.
 
 ## License
 

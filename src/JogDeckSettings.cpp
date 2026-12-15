@@ -172,7 +172,7 @@ static bool extensionOk(const String &name, const char *accept) {
 
 // ── Fields ───────────────────────────────────────────────────────────────────
 
-JogDeckSettings::JogDeckSettings(const char *program) : _program(program) {
+JogDeckSettings::JogDeckSettings(const char *program, const char *version) : _program(program), _version(version) {
   // "Light Painter" keeps its values in "jd_lightpainte"
   strcpy(_ns, "jd_");
   int n = 3;
@@ -1021,7 +1021,8 @@ void JogDeckSettings::sendConfig() {
   v.reserve(1024);
   bool ap = _ap, on = online();
   o += "{\"app\":"; json(o, _program);
-  o += ",\"version\":"; json(o, String(apName()) + " \xC2\xB7 JogDeckSettings");
+  o += ",\"version\":";
+  json(o, String(_program) + (_version ? String(" ") + _version : String()) + " \xC2\xB7 JogDeck library " JOGDECK_LIBRARY_VERSION);
   o += ",\"net\":{\"mode\":\""; o += ap ? "ap" : "sta";
   o += "\",\"ssid\":"; json(o, on ? _ssid : "");
   o += ",\"ip\":"; json(o, on ? WiFi.localIP().toString() : String());
