@@ -26,7 +26,7 @@
 #define LONELY_BINARY_JOGDECK_H
 
 // This library's version: the same number as library.properties and CHANGELOG.md
-#define JOGDECK_LIBRARY_VERSION "0.5.0"
+#define JOGDECK_LIBRARY_VERSION "0.6.0"
 
 #include <Arduino.h>
 #include <LonelyBinaryDisplay.h>
@@ -111,6 +111,8 @@ class JogDeckClass {
   // After begin(): what woke us, and how long we slept
   JogWake  wokeBy() const { return _wokeBy; }
   uint32_t sleptSeconds() const { return _slept; }
+  // The wheel was held UP when JogDeck was powered on or reset (JogDeckApps opens the Apps screen then)
+  bool upAtStart() const { return _upAtStart; }
 
  private:
   void unlockPins();
@@ -118,6 +120,7 @@ class JogDeckClass {
   uint8_t  _brightness = 100;
   JogWake  _wokeBy = WOKE_NOT;
   uint32_t _slept = 0;
+  bool     _upAtStart = false;
 
   uint32_t _lastTouch = 0;
   uint8_t  _candidate = 0, _pressed = 0;       // the pin in use, 0 = none

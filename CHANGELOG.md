@@ -3,6 +3,11 @@
 What changed in each version of the Lonely Binary JogDeck library, newest first.
 Version numbers follow [Semantic Versioning](https://semver.org): a new feature raises the middle number, a fix raises the last one.
 
+## 0.6.0 · 2026-12-15
+- `JogDeckApps`: update a program, or swap it for another JogDeck project, over Wi-Fi. Hold the wheel UP while switching on, call `JogDeckApps.open()` from a menu, or use the new Software card on the phone settings page.
+- Programs come in small pieces with HTTPS, and are only used when their SHA-256 matches the list.
+- A program installed this way that fails to start goes back to the one before, and says so.
+
 ## 0.5.0 · 2026-12-15
 - Every program can now give its own version: `JogDeckSettings settings("Weather", "1.2.0");`. The phone settings page shows it at the foot, next to the library's version.
 - `JOGDECK_LIBRARY_VERSION` tells a sketch which version of this library it was built with.

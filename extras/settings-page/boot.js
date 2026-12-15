@@ -42,5 +42,38 @@ J("/api/config").then(function(c){
  if(scan)c.wifiState="scanning";
  var page=JD.mount(app,c);
  if(scan)c.onScan().then(function(l){c.wifi.scan=l},function(){}).then(function(){page.wifi({st:"list"})});
-},function(){app.textContent="Could not load the settings. Reload the page."})
+ if(c.software)software(c.software);
+},function(){app.textContent="Could not load the settings. Reload the page."});
+// The Software card: this program's version, an update, and the other projects
+function software(sw){
+ var h=JD.h,main=app.querySelector("main"),ft=main.querySelector("._ft"),card=h("section",{class:"_card",style:"gap:14px","aria-label":"Software"});
+ main.insertBefore(h("h2",null,"Software"),ft);main.insertBefore(card,ft);
+ function nv(a,b){a=String(a).split(".");b=String(b).split(".");for(var i=0;i<3;i++){var d=(+a[i]||0)-(+b[i]||0);if(d)return d}return 0}
+ function mb(n){return (n/1048576).toFixed(1)+" MB"}
+ function go(a,self){
+  if(!confirm((self?"Update to ":"Install ")+a.id+" "+a.version+"? JogDeck restarts with it. Your settings and Wi-Fi stay."))return;
+  J("/api/apps/install",{id:a.id}).then(function(){
+   card.textContent="";
+   card.append(h("div",{class:"_msg in",role:"status"},h("span",{class:"_spin"}),h("span",null,h("b",null,"Installing "+a.id+" "+a.version+"…"),"Watch JogDeck’s screen. It restarts by itself in about a minute; then open its settings again.")))
+  },function(e){alert(typeof e=="string"?e:"JogDeck could not start the install.")})}
+ function draw(r){
+  card.textContent="";
+  if(!r){card.append(h("div",{class:"_msg in"},h("span",{class:"_spin"}),h("span",null,"Checking for updates…")));return}
+  var me=null,others=[];
+  (r.apps||[]).forEach(function(a){if(a.id==sw.id)me=a;else others.push(a)});
+  var up=me&&nv(me.version,sw.version)>0;
+  card.append(h("div",{class:"_ih"},h("h3",null,sw.id),h("span",{class:"_sm"+(r.ok&&!up?" ok":"")},r.ok?(up?"Update available":"Up to date"):"Version "+sw.version)));
+  if(!r.ok){card.append(h("p",{class:"_ds"},"This is version "+sw.version+". "+(r.error||"Could not check for updates.")));return}
+  if(up){
+   card.append(h("div",{class:"_msg ok"},JD.ic("up2"),h("span",null,h("b",null,"Version "+me.version+" is out"),"You have "+sw.version+". "+(me.note||""))));
+   card.append(h("button",{class:"_btn",onclick:function(){go(me,1)}},"Update to "+me.version+" · "+mb(me.size)))
+  }else card.append(h("p",{class:"_ds"},"Version "+sw.version+" is the latest."));
+  if(!others.length)return;
+  card.append(h("div",{class:"_ih",style:"margin-top:8px"},h("h3",null,"Other projects"),h("span",{class:"_cnt"},others.length+"")));
+  card.append(h("p",{class:"_ds"},"Swap this program for another. It replaces "+sw.id+"; you can come back to it the same way."));
+  card.append(h("div",{class:"_li"},others.map(function(a){
+   return h("div",{class:"_r"},h("div",{class:"_grow"},h("span",{class:"_nm",style:"font-weight:600"},a.id+" "+a.version),h("span",{class:"_sm",style:"white-space:normal"},a.note||"")),
+    h("button",{class:"_chip",onclick:function(){go(a,0)}},"Install"))})))}
+ draw(null);
+ J("/api/apps").then(draw,function(){draw({ok:false,error:"Could not ask JogDeck."})})}
 }();
