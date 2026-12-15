@@ -25,6 +25,9 @@
 #ifndef LONELY_BINARY_JOGDECK_H
 #define LONELY_BINARY_JOGDECK_H
 
+// This library's version: the same number as library.properties and CHANGELOG.md
+#define JOGDECK_LIBRARY_VERSION "0.5.0"
+
 #include <Arduino.h>
 #include <LonelyBinaryDisplay.h>
 #include "JogDeckSpeaker.h"
