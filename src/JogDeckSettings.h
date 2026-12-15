@@ -43,10 +43,9 @@
                                                   reorder, switch on/off,
                                                   delete, add (see Rows)
     time(key, label, "07:00", help)               a time of day, picked: "HH:MM" (24 h)
-    dateTime(key, label, help)                    a date and time, picked (the
-                                                  phone's own time to start with,
-                                                  and a "Use this phone's time"
-                                                  button). Kept as UTC Unix time
+    dateTime(key, label, help)                    a date and time, picked, or
+                                                  the "Use this phone's time"
+                                                  button. Kept as UTC Unix time
                                                   in digits, and the phone's zone
                                                   name in key + "tz"; empty until
                                                   set. Use it once, then set(key, "").
@@ -60,8 +59,11 @@
                                                   option's short name ("UTC+10 Sydney,
                                                   Melbourne" -> "Sydney").
     rowsHint(key, "BTC,ETH,SOL")                  one-tap suggestions to add
-    rowsGuess(key, "Crypto=BTC,ETH;Stock=*")      fills a row's first choice
+    rowsGuess(key, "Crypto=BTC,ETH;Stock=*")      the choice a suggestion gets
                                                   from its first column
+    group("Alarm")                                the fields after it go in a
+                                                  card titled "Alarm" (before the
+                                                  first group(): "Settings")
 
   ── Rows ───────────────────────────────────────────────────────────────────
   columns says what each row holds, "name:kind[:arg]" joined with "|":
@@ -95,9 +97,10 @@
 
   ── Wi-Fi and the page ─────────────────────────────────────────────────────
   Up to 5 Wi-Fi networks are kept (home, office, a phone hotspot...), shared
-  by all programs. The page lists them: add one (it is tried first), forget
-  one, move one up or down. JogDeck joins the first one in that order that
-  it can see, and when a network is lost it tries the others in turn.
+  by all programs. The page lists them: add one (tried at once, and kept, first
+  in the list, only once it works), forget one, move one up or down. JogDeck
+  joins the first one in that order that it can see, and when a network is
+  lost it tries the others in turn.
   Passwords never go back to the page. Build flags -DWIFI_SSID=\"name\"
   -DWIFI_PASSWORD=\"password\" add one more network, tried last.
 
@@ -183,6 +186,7 @@ class JogDeckSettings {
   void picks(const char *key, const char *label, const char *options, const char *def = "", int maxItems = 10,
              const char *help = nullptr);
   void rowsGuess(const char *key, const char *guess);
+  void group(const char *title);
 
   // ── Values ────────────────────────────────────────────────────────────
   String get(const char *key);
@@ -224,7 +228,7 @@ class JogDeckSettings {
  private:
   enum Type : uint8_t { T_TEXT, T_SECRET, T_NUMBER, T_TOGGLE, T_CHOICE, T_LIST, T_FILES, T_ROWS, T_TIME, T_DATETIME, T_PICKS };
   struct Field {
-    const char *key, *label, *help, *extra, *accept, *hint, *guess;
+    const char *key, *label, *help, *extra, *accept, *hint, *guess, *group;
     Type type;
     long min, max, defNum;
     String value;
@@ -254,15 +258,19 @@ class JogDeckSettings {
   // the page
   void sendPage();
   void sendConfig();
-  void sendNets();
+  void sendScan();
   void handleSave();
+  void handleConnect();
+  void sendStatus();
+  void handleOrder();
+  void reply(int code, const char *error = nullptr);
+  void joinNow(const char *ssid, const char *pass);
   void handleUpload();
   void handleUploadDone();
   void uploadStart(const String &key, const String &filename, size_t offset, size_t total);
   void uploadWrite(const uint8_t *buf, size_t n);
   void uploadEnd(bool aborted);
   void handleDelete();
-  void handleWifiList();
   void handleNotFound();
   bool captive();
 
@@ -270,6 +278,7 @@ class JogDeckSettings {
   char        _ns[16];               // where this program's values are kept
   Field       _fields[JOGDECK_SETTINGS_MAX];
   uint8_t     _count = 0;
+  const char *_group = nullptr;      // the card the next fields go in
   bool        _loaded = false;
 
   static const int MAX_NETS = 5;
@@ -293,6 +302,13 @@ class JogDeckSettings {
   size_t     _uploadAt = 0, _uploadTotal = 0;   // this piece's offset, the whole size
   bool       _uploadDone = false;
   uint32_t   _connectAt = 0;          // join the new Wi-Fi after the reply is sent
+  // Connect from the page: tried first, saved only once it works
+  enum Join : uint8_t { J_IDLE, J_CONNECTING, J_CONNECTED, J_BADPW, J_NOTFOUND };
+  Join       _join = J_IDLE;
+  char       _joinSsid[33] = {0}, _joinPass[65] = {0};
+  uint32_t   _joinAt = 0;
+  volatile uint16_t _joinReason = 0;  // why the Wi-Fi last dropped (from the Wi-Fi task)
+  bool       _eventsOn = false;
 
   char     _msg1[40] = {0}, _msg2[40] = {0}, _msg3[48] = {0}, _qrText[64] = {0};
   uint32_t _shownHash = 0;

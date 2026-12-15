@@ -126,7 +126,9 @@ the screen, join it, and the page opens by itself. Pick your home Wi-Fi there an
 settings. After that the page is at **http://jogdeck.local** (or the address on the screen) on your
 home Wi-Fi. The Wi-Fi is shared by all programs, so you type it in only once. Up to 5 networks
 are kept (home, office, a phone hotspot): JogDeck joins the first one in the list it can see, and
-the page lets you add, forget and reorder them. Passwords are never shown again.
+the page lets you add, forget and reorder them. A network is kept only once JogDeck has joined it,
+so a wrong password says so at once. Passwords are never shown again. The page follows the
+phone's light or dark mode.
 
 ```cpp
 #include <LonelyBinaryJogDeck.h>
@@ -158,19 +160,20 @@ void loop() {
 | `list(key, label, defaultLines, help)` | many lines, e.g. `BBC \| http://...` each |
 | `files(key, label, "/pictures", ".bmp,.png", help)` | upload files to LittleFS |
 | `time(key, label, "07:00", help)` | a time of day, picked; "HH:MM" |
-| `dateTime(key, label, help)` | a date and time, picked (the phone's time to start with); UTC Unix time in digits, zone name in key + "tz" |
+| `dateTime(key, label, help)` | a date and time, picked, or "Use this phone's time"; UTC Unix time in digits, zone name in key + "tz" |
 | `picks(key, label, "Option A\|Option B", def, maxItems, help)` | a list of items picked from the options and named; lines "Name \| index" |
 | `rows(key, label, "symbol:upper:7\|type:choice:Crypto,Stock\|on:toggle", def, maxRows, help)` | a list edited row by row: move up/down, switch on/off, delete, add |
 
-`help` can be left out. Read the values with `get(key)`, `getInt(key)` and `getBool(key)`; a list
+`help` can be left out; an `https://` address in it becomes a link. `settings.group("Alarm")` puts
+the fields after it in their own card, titled "Alarm" (before any group: "Settings"). Read the values with `get(key)`, `getInt(key)` and `getBool(key)`; a list
 with `lines(key)` and `line(key, i)`, and `line(key, i, 1)` is the part after the first `|`.
 `fileCount(key)`, `file(key, i)` and `settings.files().open(...)` read the uploaded files.
 A rows field is kept as lines like `BTC | Crypto | 1`, so `lines(key)` and `line(key, i, part)` read
 it; `rowOn(key, i)` is its on/off switch. Column kinds: `text:20`, `upper:7` (capitals), `choice:A,B`,
 `toggle`, `number:0,100`. `rowsHint(key, "BTC,ETH")` adds one-tap suggestions and
-`rowsGuess(key, "Crypto=BTC,ETH;Stock=*")` picks the first choice for a new row from its first column.
+`rowsGuess(key, "Crypto=BTC,ETH;Stock=*")` picks the choice each suggestion gets.
 The page sends files in 32 KB pieces, so photos of several MB work. From a computer, a small file
-can also go up in one go: `curl -F "f=@pic.png" "http://jogdeck.local/u?k=pictures"`.
+can also go up in one go: `curl -F "f=@pic.png" "http://jogdeck.local/api/files?key=pictures"`.
 `set(key, value)` keeps a value from the program itself, such as the last station.
 
 | | |
@@ -192,6 +195,9 @@ it; the IP is also printed on Serial when the Wi-Fi connects.
 
 **Back to setup:** hold the wheel in while JogDeck starts (switching on or RESET, not waking from
 sleep), or let your program call `settings.openSetup()`, as `06_Settings` does on a long press.
+
+The page's source is in `extras/settings-page`; after changing it, run
+`python3 extras/settings-page/build.py` to make `src/JogDeckSettingsPage.h` again.
 
 The files go to LittleFS in the partition the **16M Flash (3MB APP/9.9MB FATFS)** scheme calls
 `ffat`; it is formatted the first time a program with a `files` field starts. Wi-Fi and values are
