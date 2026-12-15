@@ -26,7 +26,7 @@
 #define LONELY_BINARY_JOGDECK_H
 
 // This library's version: the same number as library.properties and CHANGELOG.md
-#define JOGDECK_LIBRARY_VERSION "0.6.0"
+#define JOGDECK_LIBRARY_VERSION "0.6.1"
 
 #include <Arduino.h>
 #include <LonelyBinaryDisplay.h>

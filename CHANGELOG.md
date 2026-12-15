@@ -3,6 +3,9 @@
 What changed in each version of the Lonely Binary JogDeck library, newest first.
 Version numbers follow [Semantic Versioning](https://semver.org): a new feature raises the middle number, a fix raises the last one.
 
+## 0.6.1 · 2026-12-15
+- Apps screens: messages show in their real colours (teal, orange-red) instead of cut-down ones.
+
 ## 0.6.0 · 2026-12-15
 - `JogDeckApps`: update a program, or swap it for another JogDeck project, over Wi-Fi. Hold the wheel UP while switching on, call `JogDeckApps.open()` from a menu, or use the new Software card on the phone settings page.
 - Programs come in small pieces with HTTPS, and are only used when their SHA-256 matches the list.

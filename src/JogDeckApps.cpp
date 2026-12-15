@@ -253,7 +253,7 @@ void JogDeckAppsClass::restoreWifi() {
 
 // ── Screens ──────────────────────────────────────────────────────────────────
 
-void JogDeckAppsClass::message(const char *top, const char *line1, const char *line2, uint16_t color) {
+void JogDeckAppsClass::message(const char *top, const char *line1, const char *line2, lb_color_t color) {
   LB_Display &d = JogDeck.display;
   d.fillScreen(LB_BLACK);
   text(6, 4, top, color);
