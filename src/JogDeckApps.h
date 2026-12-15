@@ -95,7 +95,7 @@ class JogDeckAppsClass {
   void  restoreWifi();
   void  drawList(int sel);
   bool  confirm(const JogDeckApp &a);
-  void  message(const char *top, const char *line1, const char *line2 = nullptr, uint16_t color = 0xFFFF);
+  void  message(const char *top, const char *line1, const char *line2 = nullptr, lb_color_t color = LB_WHITE);
   void  progress(const JogDeckApp &a, int pct, const char *what);
   bool  download(const JogDeckApp &a);
   bool  lowBattery();
