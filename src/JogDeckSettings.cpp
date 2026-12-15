@@ -9,6 +9,7 @@
 #include <LittleFS.h>
 #include <esp_partition.h>
 #include "qrcode.h"            // part of the ESP32 board package
+#include <vector>
 
 // A Wi-Fi built in with build flags is used only while none is saved:
 //   -DWIFI_SSID=\"name\" -DWIFI_PASSWORD=\"password\"
@@ -39,6 +40,109 @@ static void json(String &o, const char *s) {
   o += '"';
 }
 static void json(String &o, const String &s) { json(o, s.c_str()); }
+
+// A small JSON reader for what the page sends: objects, arrays, strings,
+// numbers, true/false/null. Nesting is limited; anything else fails.
+struct JVal {
+  enum Kind : uint8_t { NUL, BOOL, NUM, STR, ARR, OBJ } t = NUL;
+  bool b = false;
+  String s;                       // a string, or a number as written
+  std::vector<String> keys;       // an object's keys
+  std::vector<JVal> items;        // an object's values or an array's items
+  const JVal *at(const char *k) const {
+    for (size_t i = 0; i < keys.size(); i++) if (keys[i] == k) return &items[i];
+    return nullptr;
+  }
+  String text() const { return t == STR || t == NUM ? s : t == BOOL ? String(b ? "1" : "0") : String(); }
+  String str(const char *k) const { const JVal *v = at(k); return v ? v->text() : String(); }
+};
+
+static void jspace(const char *&p) { while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++; }
+
+static bool jstring(const char *&p, String &out) {
+  if (*p++ != '"') return false;
+  while (*p && *p != '"') {
+    char c = *p++;
+    if (c != '\\') { out += c; continue; }
+    c = *p++;
+    switch (c) {
+      case 'n': out += '\n'; break;
+      case 't': out += '\t'; break;
+      case 'r': out += '\r'; break;
+      case 'b': case 'f': break;
+      case 'u': {
+        unsigned u = 0;
+        for (int i = 0; i < 4; i++) {
+          char h = *p++;
+          if (!isxdigit((uint8_t)h)) return false;
+          u = u * 16 + (isdigit((uint8_t)h) ? h - '0' : (tolower(h) - 'a' + 10));
+        }
+        if (u >= 0xD800 && u <= 0xDBFF && p[0] == '\\' && p[1] == 'u') {   // a pair: one character
+          unsigned lo = strtoul(String(p + 2).substring(0, 4).c_str(), nullptr, 16);
+          if (lo >= 0xDC00 && lo <= 0xDFFF) { u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00); p += 6; }
+        }
+        if (u < 0x80) out += (char)u;
+        else if (u < 0x800) { out += (char)(0xC0 | u >> 6); out += (char)(0x80 | (u & 63)); }
+        else if (u < 0x10000) { out += (char)(0xE0 | u >> 12); out += (char)(0x80 | (u >> 6 & 63)); out += (char)(0x80 | (u & 63)); }
+        else { out += (char)(0xF0 | u >> 18); out += (char)(0x80 | (u >> 12 & 63)); out += (char)(0x80 | (u >> 6 & 63)); out += (char)(0x80 | (u & 63)); }
+        break;
+      }
+      case 0: return false;
+      default: out += c;                     // \" \\ \/
+    }
+  }
+  if (*p != '"') return false;
+  p++;
+  return true;
+}
+
+static bool jvalue(const char *&p, JVal &v, int depth) {
+  if (depth > 6) return false;
+  jspace(p);
+  if (*p == '"') { v.t = JVal::STR; return jstring(p, v.s); }
+  if (*p == '{' || *p == '[') {
+    bool obj = *p++ == '{';
+    v.t = obj ? JVal::OBJ : JVal::ARR;
+    jspace(p);
+    if (*p == (obj ? '}' : ']')) { p++; return true; }
+    while (true) {
+      if (v.items.size() >= 200) return false;
+      if (obj) {
+        String k;
+        jspace(p);
+        if (!jstring(p, k)) return false;
+        jspace(p);
+        if (*p++ != ':') return false;
+        v.keys.push_back(k);
+      }
+      v.items.emplace_back();
+      if (!jvalue(p, v.items.back(), depth + 1)) return false;
+      jspace(p);
+      if (*p == ',') { p++; continue; }
+      if (*p++ == (obj ? '}' : ']')) return true;
+      return false;
+    }
+  }
+  if (!strncmp(p, "true", 4)) { v.t = JVal::BOOL; v.b = true; p += 4; return true; }
+  if (!strncmp(p, "false", 5)) { v.t = JVal::BOOL; p += 5; return true; }
+  if (!strncmp(p, "null", 4)) { p += 4; return true; }
+  const char *start = p;
+  while ((*p >= '0' && *p <= '9') || *p == '-' || *p == '+' || *p == '.' || *p == 'e' || *p == 'E') p++;
+  if (p == start) return false;
+  v.t = JVal::NUM;
+  v.s.concat(start, p - start);
+  long whole = v.s.toInt();                  // 4.0 -> "4"
+  if (String(whole) != v.s && v.s.toFloat() == (float)whole) v.s = String(whole);
+  return true;
+}
+
+static bool parseBody(WebServer &s, JVal &out) {
+  const String &body = s.arg("plain");
+  const char *p = body.c_str();
+  if (!jvalue(p, out, 0)) return false;
+  jspace(p);
+  return !*p;
+}
 
 // "heart image.BMP" -> "heart_image.BMP"; nothing that leaves the folder
 static String safeName(const String &in) {
@@ -98,6 +202,7 @@ JogDeckSettings::Field *JogDeckSettings::add(const char *key, const char *label,
   f->help = help;
   f->type = type;
   f->extra = f->accept = f->hint = f->guess = nullptr;
+  f->group = _group;
   f->min = f->max = f->defNum = 0;
   return f;
 }
@@ -201,9 +306,10 @@ void JogDeckSettings::rowsGuess(const char *key, const char *guess) {
   Field *f = find(key);
   if (f && f->type == T_ROWS) f->guess = guess;
 }
+void JogDeckSettings::group(const char *title) { _group = title; }
 
 // One column of a rows field: "symbol:upper:7" -> kind "upper", arg "7"
-struct RowColumn { String kind, arg; };
+struct RowColumn { String name, kind, arg; };
 static int parseColumns(const char *spec, RowColumn *out, int most) {
   int n = 0;
   String s = spec ? spec : "";
@@ -212,6 +318,8 @@ static int parseColumns(const char *spec, RowColumn *out, int most) {
     int bar = s.indexOf('|', start);
     String col = s.substring(start, bar < 0 ? s.length() : bar);
     int a = col.indexOf(':'), b = a < 0 ? -1 : col.indexOf(':', a + 1);
+    out[n].name = col.substring(0, a < 0 ? col.length() : a);
+    out[n].name.trim();
     out[n].kind = a < 0 ? "text" : col.substring(a + 1, b < 0 ? col.length() : b);
     out[n].arg = b < 0 ? "" : col.substring(b + 1);
     out[n].kind.trim();
@@ -578,13 +686,17 @@ void JogDeckSettings::tryNet(int i) {
   strlcpy(_ssid, _nets[i].ssid, sizeof(_ssid));
   strlcpy(_pass, _nets[i].pass, sizeof(_pass));
   if (_netCount > 1) Serial.printf("Settings: trying %s\n", _ssid);
+  joinNow(_ssid, _pass);
+}
+
+void JogDeckSettings::joinNow(const char *ssid, const char *pass) {
   // The ESP32 may still be busy joining the last one (or rejoining it by
   // itself); it refuses a new network until that stops, so stop it and retry.
   bool again = WiFi.getAutoReconnect();
   WiFi.setAutoReconnect(false);
   for (int i = 0; i < 4; i++) {
     if (WiFi.status() != WL_CONNECTED) { WiFi.disconnect(false, false); delay(100 + 100 * i); }
-    if (WiFi.begin(_ssid, _pass) != WL_CONNECT_FAILED) break;
+    if (WiFi.begin(ssid, pass) != WL_CONNECT_FAILED) break;
   }
   WiFi.setAutoReconnect(again);
 }
@@ -594,6 +706,12 @@ void JogDeckSettings::startWifi() {
   WiFi.persistent(false);                 // we keep the Wi-Fi ourselves
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
+  if (!_eventsOn) {                       // why a join failed: wrong password or not there
+    _eventsOn = true;
+    WiFi.onEvent([this](arduino_event_id_t, arduino_event_info_t info) {
+      _joinReason = info.wifi_sta_disconnected.reason;
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  }
   _wifiOn = true;
   tryNet(pickNet(_netCount > 1));
 }
@@ -606,12 +724,14 @@ void JogDeckSettings::startServer() {
     static const char *keep[] = {"X-Key", "X-Name", "X-At", "X-Total"};   // file pieces
     s.collectHeaders(keep, 4);
     s.on("/", HTTP_GET, [this] { sendPage(); });
-    s.on("/c", HTTP_GET, [this] { sendConfig(); });
-    s.on("/n", HTTP_GET, [this] { sendNets(); });
-    s.on("/s", HTTP_POST, [this] { handleSave(); });
-    s.on("/d", HTTP_POST, [this] { handleDelete(); });
-    s.on("/w", HTTP_POST, [this] { handleWifiList(); });
-    s.on("/u", HTTP_POST, [this] { handleUploadDone(); }, [this] { handleUpload(); });
+    s.on("/api/config", HTTP_GET, [this] { sendConfig(); });
+    s.on("/api/save", HTTP_POST, [this] { handleSave(); });
+    s.on("/api/wifi/scan", HTTP_GET, [this] { sendScan(); });
+    s.on("/api/wifi/connect", HTTP_POST, [this] { handleConnect(); });
+    s.on("/api/wifi/status", HTTP_GET, [this] { sendStatus(); });
+    s.on("/api/wifi/order", HTTP_POST, [this] { handleOrder(); });
+    s.on("/api/files", HTTP_POST, [this] { handleUploadDone(); }, [this] { handleUpload(); });
+    s.on("/api/files/delete", HTTP_POST, [this] { handleDelete(); });
     s.onNotFound([this] { handleNotFound(); });
   }
   _server->begin();
@@ -716,15 +836,44 @@ void JogDeckSettings::loop() {
   uint32_t now = millis();
   if (_connectAt && (int32_t)(now - _connectAt) >= 0) {     // a new Wi-Fi from the page
     _connectAt = 0;
+    Serial.printf("Settings: trying %s from the page\n", _joinSsid);
+    _joinReason = 0;
     WiFi.disconnect(false, false);
-    tryNet(0);
+    delay(100);
+    _joinReason = 0;
+    joinNow(_joinSsid, _joinPass);
+    _joinAt = millis();
+  }
+  if (_join == J_CONNECTING && !_connectAt) {
+    uint16_t why = _joinReason;
+    bool badpw = why == WIFI_REASON_AUTH_FAIL || why == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                 why == WIFI_REASON_HANDSHAKE_TIMEOUT || why == WIFI_REASON_AUTH_EXPIRE ||
+                 why == WIFI_REASON_MIC_FAILURE;
+    if (online() && WiFi.SSID() == _joinSsid) {
+      addNet(_joinSsid, _joinPass);           // it works: keep it, first in the list
+      strlcpy(_ssid, _joinSsid, sizeof(_ssid));
+      strlcpy(_pass, _joinPass, sizeof(_pass));
+      _tryIdx = 0;
+      _join = J_CONNECTED;
+      _savedWifi = true;
+      _onlineAt = now;
+      _wasOnline = false;
+      Serial.printf("Settings: Wi-Fi %s saved\n", _joinSsid);
+    } else if (badpw || why == WIFI_REASON_NO_AP_FOUND || (int32_t)(millis() - _joinAt) > 20000) {
+      _join = badpw ? J_BADPW : J_NOTFOUND;
+      Serial.printf("Settings: could not join %s (%s)\n", _joinSsid, badpw ? "wrong password" : "not found");
+      memset(_joinPass, 0, sizeof(_joinPass));
+      if (_ap && !_netCount) { WiFi.setAutoReconnect(false); WiFi.disconnect(false, false); }
+      else if (_netCount) tryNet(_tryIdx >= 0 && _tryIdx < _netCount ? _tryIdx : 0);   // back to the one before
+      _retryAt = now + 30000;
+    }
   }
 
   bool on = online();
   // Lost, or not there: with several networks saved, try the next one now
   // and then (with one, the ESP32 keeps retrying it by itself).
   if (on) _triedAt = now;                 // lost later: first let it rejoin the same one
-  else if (!_ap && !_connectAt && _netCount > 1 && now - _triedAt > 15000) tryNet(pickNet(false));
+  else if (!_ap && !_connectAt && _join != J_CONNECTING && _netCount > 1 && now - _triedAt > 15000) tryNet(pickNet(false));
   if (on && !_wasOnline) {
     _onlineAt = now;
     if (!_mdnsOn && MDNS.begin(HOST)) {
@@ -740,8 +889,8 @@ void JogDeckSettings::loop() {
     if (on) {
       // Joined. Close the setup network once nobody needs it: at once if no
       // phone is on it and it opened by itself; 20 s after a new Wi-Fi was saved.
-      if ((_savedWifi && now - _onlineAt > 20000) || (!_manual && !_savedWifi && phones == 0)) stopAp();
-    } else if (_netCount && phones == 0 && !_connectAt && (int32_t)(now - _retryAt) >= 0) {
+      if ((_savedWifi && now - _onlineAt > 30000) || (!_manual && !_savedWifi && phones == 0)) stopAp();
+    } else if (_netCount && phones == 0 && !_connectAt && _join != J_CONNECTING && (int32_t)(now - _retryAt) >= 0) {
       tryNet(pickNet(false));               // nobody is setting up: try a saved Wi-Fi again
       _retryAt = now + 30000;
     }
@@ -771,215 +920,491 @@ void JogDeckSettings::handleNotFound() {
 void JogDeckSettings::sendPage() {
   if (captive()) return;
   _server->sendHeader("Cache-Control", "no-store");
-  _server->send_P(200, "text/html", JOGDECK_SETTINGS_PAGE);
+  _server->sendHeader("Content-Encoding", "gzip");
+  _server->send_P(200, "text/html", (const char *)JOGDECK_SETTINGS_PAGE, sizeof(JOGDECK_SETTINGS_PAGE));
 }
 
-void JogDeckSettings::sendConfig() {
-  String o;
-  o.reserve(512);
-  o += "{\"p\":"; json(o, _program);
-  o += ",\"an\":"; json(o, apName());
-  o += ",\"ap\":"; o += _ap ? 1 : 0;
-  o += ",\"on\":"; o += online() ? 1 : 0;
-  o += ",\"ws\":"; json(o, _ssid);                   // the names only, never a password
-  o += ",\"wl\":[";
-  for (int i = 0; i < _netCount; i++) {
-    if (i) o += ',';
-    o += '['; json(o, _nets[i].ssid); o += ','; o += i >= _netSaved ? 1 : 0; o += ']';
-  }
-  o += ']';
-  o += ",\"ip\":"; json(o, online() ? WiFi.localIP().toString() : String());
-  bool anyFiles = false;
-  o += ",\"f\":[";
-  for (int i = 0; i < _count; i++) {
-    Field &f = _fields[i];
-    static const char *types[] = {"text", "secret", "number", "toggle", "choice", "list", "files", "rows",
-                                  "time", "datetime", "picks"};
-    if (i) o += ',';
-    o += "{\"k\":"; json(o, f.key);
-    o += ",\"t\":"; json(o, types[f.type]);
-    o += ",\"l\":"; json(o, f.label);
-    o += ",\"h\":"; json(o, f.help ? f.help : "");
-    if (f.type == T_SECRET) {
-      o += ",\"set\":"; o += f.value.length() ? 1 : 0;
-    } else if (f.type == T_FILES) {
-      anyFiles = true;
-      o += ",\"a\":"; json(o, f.accept);
-      o += ",\"files\":[";
-      int n = 0;
-      if (mountFiles()) {
-        File dir = LittleFS.open(f.extra);
-        if (dir && dir.isDirectory())
-          for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
-            if (e.isDirectory()) continue;
-            if (n++) o += ',';
-            o += '['; json(o, e.name()); o += ','; o += e.size(); o += ']';
-          }
-      }
-      o += ']';
-    } else if (f.type == T_NUMBER || f.type == T_TOGGLE || f.type == T_CHOICE) {
-      o += ",\"v\":"; o += f.value.toInt();
-      if (f.type == T_NUMBER) { o += ",\"min\":"; o += f.min; o += ",\"max\":"; o += f.max; }
-      if (f.type == T_CHOICE) {
-        o += ",\"o\":[";
-        int n = 0;
-        for (const char *s = f.extra; s && *s; n++) {
-          const char *bar = strchr(s, '|');
-          String opt;
-          opt.concat(s, bar ? bar - s : strlen(s));
-          opt.trim();
-          if (n) o += ',';
-          json(o, opt);
-          if (!bar) break;
-          s = bar + 1;
-        }
-        o += ']';
-      }
-    } else {
-      o += ",\"v\":"; json(o, f.value);
-      if (f.type == T_PICKS) {
-        o += ",\"max\":"; o += f.max;
-        o += ",\"o\":[";
-        int n = 0;
-        for (const char *s = f.accept; s && *s; n++) {
-          const char *bar = strchr(s, '|');
-          String opt;
-          opt.concat(s, bar ? bar - s : strlen(s));
-          opt.trim();
-          if (n) o += ',';
-          json(o, opt);
-          if (!bar) break;
-          s = bar + 1;
-        }
-        o += ']';
-      }
-      if (f.type == T_ROWS) {
-        o += ",\"c\":"; json(o, f.accept);
-        o += ",\"max\":"; o += f.max;
-        o += ",\"hint\":"; json(o, f.hint ? f.hint : "");
-        o += ",\"g\":"; json(o, f.guess ? f.guess : "");
-      }
-    }
-    o += '}';
-  }
-  o += "],\"fs\":";
-  o += anyFiles && mountFiles() ? (uint32_t)(LittleFS.totalBytes() - LittleFS.usedBytes()) : 0;
+// ── The page's API ───────────────────────────────────────────────────────────
+// GET  /api/config        everything the page shows (never a password)
+// POST /api/save          {key: value, ...}: only what changed
+// GET  /api/wifi/scan     the networks in view
+// POST /api/wifi/connect  {ssid, pass}: try it; saved only once it works
+// GET  /api/wifi/status   {state: connecting|connected|badpw|notfound, ip}
+// POST /api/wifi/order    [{ssid}, ...]: the saved list in its new order
+//                         (one left out is forgotten)
+// POST /api/files         a piece of a file (see below)
+// POST /api/files/delete  {key, name}
+
+static const char *const TYPE_NAMES[] = {"text", "secret", "number", "toggle", "choice", "list", "files", "rows",
+                                         "time", "dateTime", "picks"};
+
+void JogDeckSettings::reply(int code, const char *error) {
+  String o = error ? "{\"ok\":0,\"e\":" : "{\"ok\":1";
+  if (error) json(o, error);
   o += '}';
   _server->sendHeader("Cache-Control", "no-store");
-  _server->send(200, "application/json", o);
+  _server->send(code, "application/json", o);
 }
 
-void JogDeckSettings::sendNets() {
-  if (_server->hasArg("r")) { WiFi.scanDelete(); WiFi.scanNetworks(true); }
+// The networks the last scan found, strongest first, each name once
+static void scanJson(String &o) {
   int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_FAILED) { WiFi.scanNetworks(true); n = WIFI_SCAN_RUNNING; }
-  if (n < 0) { _server->send(200, "application/json", "{\"busy\":1}"); return; }
-  // strongest first, each name once
+  o += '[';
+  if (n <= 0) { o += ']'; return; }
   int order[n];
   for (int i = 0; i < n; i++) order[i] = i;
   for (int i = 1; i < n; i++)
     for (int j = i; j > 0 && WiFi.RSSI(order[j]) > WiFi.RSSI(order[j - 1]); j--) std::swap(order[j], order[j - 1]);
-  String o = "{\"n\":[";
   int shown = 0;
-  for (int i = 0; i < n && shown < 30; i++) {
+  for (int i = 0; i < n && shown < 25; i++) {
     String name = WiFi.SSID(order[i]);
     if (!name.length()) continue;
     bool dup = false;
     for (int j = 0; j < i && !dup; j++) dup = WiFi.SSID(order[j]) == name;
     if (dup) continue;
+    int r = WiFi.RSSI(order[i]);
     if (shown++) o += ',';
-    json(o, name);
+    o += "{\"ssid\":"; json(o, name);
+    o += ",\"rssi\":"; o += r > -55 ? 4 : r > -65 ? 3 : r > -75 ? 2 : 1;
+    if (WiFi.encryptionType(order[i]) == WIFI_AUTH_OPEN) o += ",\"lock\":false";
+    o += '}';
   }
-  o += "]}";
+  o += ']';
+}
+
+// "A|B|C" -> {"A", "B", "C"}, each trimmed
+static int splitOptions(const char *s, String *out, int most) {
+  int n = 0;
+  while (s && *s && n < most) {
+    const char *bar = strchr(s, '|');
+    out[n] = "";
+    out[n].concat(s, bar ? bar - s : strlen(s));
+    out[n++].trim();
+    if (!bar) break;
+    s = bar + 1;
+  }
+  return n;
+}
+
+// The choice a rows suggestion gets: "Crypto=BTC,ETH;Stock=*" and "eth" -> "Crypto"
+static String guessFor(const char *guess, const String &value, const String &first) {
+  String g = guess ? guess : "", star, v = "," + value + ",";
+  v.toLowerCase();
+  int start = 0;
+  while (start < (int)g.length()) {
+    int semi = g.indexOf(';', start);
+    if (semi < 0) semi = g.length();
+    String part = g.substring(start, semi);
+    start = semi + 1;
+    int eq = part.indexOf('=');
+    if (eq < 0) continue;
+    String name = part.substring(0, eq), list = "," + part.substring(eq + 1) + ",";
+    name.trim();
+    list.replace(" ", "");
+    list.toLowerCase();
+    if (list == ",*,") { star = name; continue; }
+    if (list.indexOf(v) >= 0) return name;
+  }
+  return star.length() ? star : first;
+}
+
+static String nameOf(const String &col) {           // "symbol" -> "Symbol"
+  String s = col;
+  s.replace("_", " ");
+  if (s.length()) s[0] = toupper((uint8_t)s[0]);
+  return s;
+}
+
+void JogDeckSettings::sendConfig() {
+  String o, v;                      // the items, and their values
+  o.reserve(4096);
+  v.reserve(1024);
+  bool ap = _ap, on = online();
+  o += "{\"app\":"; json(o, _program);
+  o += ",\"version\":"; json(o, String(apName()) + " \xC2\xB7 JogDeckSettings");
+  o += ",\"net\":{\"mode\":\""; o += ap ? "ap" : "sta";
+  o += "\",\"ssid\":"; json(o, on ? _ssid : "");
+  o += ",\"ip\":"; json(o, on ? WiFi.localIP().toString() : String());
+  o += ",\"host\":\""; o += HOST; o += ".local\"}";
+  o += ",\"wifi\":{\"saved\":[";
+  for (int i = 0; i < _netSaved; i++) {              // names only, never a password
+    if (i) o += ',';
+    o += "{\"ssid\":"; json(o, _nets[i].ssid); o += '}';
+  }
+  o += "],\"connected\":"; json(o, on ? _ssid : "");
+  o += ",\"scan\":"; scanJson(o);
+  o += "},\"groups\":[";
+  const char *group = "";
+  bool firstGroup = true;
+  size_t freeBytes = 0;
+  bool anyFiles = false;
+  for (int i = 0; i < _count; i++)
+    if (_fields[i].type == T_FILES) anyFiles = true;
+  if (anyFiles && mountFiles()) freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
+
+  for (int i = 0; i < _count; i++) {
+    Field &f = _fields[i];
+    const char *g = f.group ? f.group : "Settings";
+    if (firstGroup || strcmp(g, group)) {             // a new card
+      if (!firstGroup) o += "]},";
+      o += "{\"title\":"; json(o, g); o += ",\"items\":[";
+      group = g;
+      firstGroup = false;
+    } else {
+      o += ',';
+    }
+    o += "{\"key\":"; json(o, f.key);
+    o += ",\"type\":\""; o += TYPE_NAMES[f.type];
+    o += "\",\"label\":"; json(o, f.label);
+    if (f.help && *f.help) { o += ",\"desc\":"; json(o, f.help); }
+    if (v.length()) v += ',';
+    json(v, f.key);
+    v += ':';
+    switch (f.type) {
+      case T_SECRET:
+        o += ",\"set\":"; o += f.value.length() ? 1 : 0;
+        if (f.value.length()) o += ",\"ph\":\"Saved. Type a new one to change it.\"";
+        v += "\"\"";                                  // never sent back
+        break;
+      case T_NUMBER:
+        o += ",\"min\":"; o += f.min; o += ",\"max\":"; o += f.max;
+        v += f.value.toInt();
+        break;
+      case T_TOGGLE:
+        v += f.value.toInt() ? "true" : "false";
+        break;
+      case T_CHOICE: {
+        String opts[64];
+        int n = splitOptions(f.extra, opts, 64);
+        o += ",\"opts\":[";
+        for (int k = 0; k < n; k++) {
+          if (k) o += ',';
+          o += '['; o += k; o += ','; json(o, opts[k]); o += ']';
+        }
+        o += ']';
+        v += constrain(f.value.toInt(), 0L, (long)max(0, n - 1));
+        break;
+      }
+      case T_LIST: {
+        v += '[';
+        int start = 0, n = 0;
+        while (start <= (int)f.value.length() && f.value.length()) {
+          int end = f.value.indexOf('\n', start);
+          if (end < 0) end = f.value.length();
+          if (n++) v += ',';
+          json(v, f.value.substring(start, end));
+          start = end + 1;
+        }
+        v += ']';
+        break;
+      }
+      case T_FILES: {
+        size_t used = 0;
+        v += '[';
+        if (mountFiles()) {
+          File dir = LittleFS.open(f.extra);
+          int n = 0;
+          if (dir && dir.isDirectory())
+            for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
+              if (e.isDirectory()) continue;
+              if (n++) v += ',';
+              v += "{\"name\":"; json(v, e.name()); v += ",\"size\":"; v += (uint32_t)e.size(); v += '}';
+              used += e.size();
+            }
+        }
+        v += ']';
+        o += ",\"total\":"; o += (uint32_t)(used + freeBytes);
+        if (f.accept && *f.accept) { o += ",\"accept\":"; json(o, f.accept); }
+        break;
+      }
+      case T_ROWS: {
+        RowColumn cols[8];
+        int nc = parseColumns(f.accept, cols, 8), firstChoice = -1;
+        o += ",\"max\":"; o += f.max;
+        o += ",\"cols\":[";
+        bool any = false;
+        for (int c = 0; c < nc; c++) {
+          if (cols[c].kind == "toggle") continue;        // the row's own on/off switch
+          if (any) o += ',';
+          any = true;
+          o += "{\"k\":"; json(o, cols[c].name);
+          o += ",\"label\":"; json(o, nameOf(cols[c].name));
+          if (cols[c].kind == "upper") {
+            o += ",\"caps\":1";
+            int most = cols[c].arg.toInt();
+            if (most > 0 && most <= 8) o += ",\"w\":\"0 0 96px\"";
+          }
+          if (cols[c].kind == "choice") {
+            if (firstChoice < 0) firstChoice = c;
+            o += ",\"opts\":[";
+            String list = cols[c].arg;
+            int s0 = 0, k = 0;
+            while (s0 <= (int)list.length()) {
+              int cm = list.indexOf(',', s0);
+              if (cm < 0) cm = list.length();
+              String opt = list.substring(s0, cm);
+              opt.trim();
+              if (opt.length()) { if (k++) o += ','; json(o, opt); }
+              s0 = cm + 1;
+            }
+            o += ']';
+          }
+          o += '}';
+        }
+        o += ']';
+        if (f.hint && *f.hint) {                         // one-tap suggestions
+          String first;
+          if (firstChoice >= 0) { first = cols[firstChoice].arg; int cm = first.indexOf(','); if (cm >= 0) first = first.substring(0, cm); first.trim(); }
+          o += ",\"presets\":[";
+          String hints = f.hint;
+          int s0 = 0, k = 0;
+          while (s0 <= (int)hints.length()) {
+            int cm = hints.indexOf(',', s0);
+            if (cm < 0) cm = hints.length();
+            String h = hints.substring(s0, cm);
+            s0 = cm + 1;
+            h.trim();
+            if (!h.length() || !nc) continue;
+            if (k++) o += ',';
+            o += '{'; json(o, cols[0].name); o += ':'; json(o, h);
+            if (firstChoice > 0) { o += ','; json(o, cols[firstChoice].name); o += ':'; json(o, guessFor(f.guess, h, first)); }
+            o += '}';
+          }
+          o += ']';
+        }
+        v += '[';
+        for (int r = 0, n = lines(f.key); r < n; r++) {
+          if (r) v += ',';
+          v += '{';
+          bool hasOn = false;
+          for (int c = 0; c < nc; c++) {
+            if (c) v += ',';
+            String part = line(f.key, r, c);
+            if (cols[c].kind == "toggle") { v += "\"on\":"; v += part == "0" ? "false" : "true"; hasOn = true; }
+            else { json(v, cols[c].name); v += ':'; json(v, part); }
+          }
+          if (!hasOn) v += nc ? ",\"on\":true" : "\"on\":true";
+          v += '}';
+        }
+        v += ']';
+        break;
+      }
+      case T_PICKS: {
+        String opts[64];
+        int n = splitOptions(f.accept, opts, 64);
+        o += ",\"max\":"; o += f.max;
+        o += ",\"source\":[";
+        for (int k = 0; k < n; k++) {
+          if (k) o += ',';
+          o += "{\"id\":"; o += k; o += ",\"name\":"; json(o, shortName(opts[k]));
+          o += ",\"sub\":"; json(o, opts[k]); o += '}';
+        }
+        o += ']';
+        v += '[';
+        for (int r = 0, m = lines(f.key); r < m; r++) {
+          if (r) v += ',';
+          v += "{\"id\":"; v += line(f.key, r, 1).toInt(); v += ",\"name\":"; json(v, line(f.key, r, 0)); v += '}';
+        }
+        v += ']';
+        break;
+      }
+      default:                                        // text, time, dateTime (empty until set)
+        json(v, f.type == T_DATETIME ? String() : f.value);
+        break;
+    }
+    o += '}';
+  }
+  if (!firstGroup) o += "]}";
+  o += "],\"values\":{";
+  o += v;
+  o += "}}";
+  _server->sendHeader("Cache-Control", "no-store");
   _server->send(200, "application/json", o);
 }
 
-// The list of saved networks: POST /w with a=up|down|forget and i (0 = first)
-void JogDeckSettings::handleWifiList() {
-  WebServer &s = *_server;
-  String a = s.arg("a");
-  int i = s.arg("i").toInt();
-  if (i < 0 || i >= _netSaved) { s.send(400, "application/json", "{\"ok\":0,\"e\":\"No such network\"}"); return; }
-  if (a == "up" && i > 0) std::swap(_nets[i], _nets[i - 1]);
-  else if (a == "down" && i + 1 < _netSaved) std::swap(_nets[i], _nets[i + 1]);
-  else if (a == "forget") {
-    Serial.printf("Settings: forgot Wi-Fi %s\n", _nets[i].ssid);
-    for (int j = i; j + 1 < _netCount; j++) _nets[j] = _nets[j + 1];
-    _netSaved--;
-    _netCount--;
+void JogDeckSettings::sendScan() {
+  // A fresh look, waited for here (a few seconds); the page shows "Looking..."
+  WiFi.scanDelete();
+  if (WiFi.scanNetworks(true) == WIFI_SCAN_FAILED) {   // busy joining: stop that, then look
+    if (!online() && _join != J_CONNECTING) WiFi.disconnect(false, false);
+    delay(100);
+    WiFi.scanNetworks(true);
   }
+  for (uint32_t t0 = millis(); WiFi.scanComplete() == WIFI_SCAN_RUNNING && millis() - t0 < 10000;) {
+    if (_ap) _dns->processNextRequest();
+    delay(30);
+  }
+  String o;
+  scanJson(o);
+  _server->sendHeader("Cache-Control", "no-store");
+  _server->send(200, "application/json", o);
+}
+
+void JogDeckSettings::handleConnect() {
+  JVal b;
+  if (!parseBody(*_server, b) || b.t != JVal::OBJ) { reply(400, "Could not read that"); return; }
+  String ssid = b.str("ssid"), pass = b.str("pass");
+  if (!ssid.length() || ssid.length() > 32 || pass.length() > 64) { reply(400, "That Wi-Fi name or password is too long"); return; }
+  int at = findNet(ssid.c_str());
+  if (!pass.length() && at >= 0) pass = _nets[at].pass;   // saved: keep its password
+  strlcpy(_joinSsid, ssid.c_str(), sizeof(_joinSsid));
+  strlcpy(_joinPass, pass.c_str(), sizeof(_joinPass));
+  if (online() && WiFi.SSID() == ssid && (!b.str("pass").length() || pass == _pass)) {
+    addNet(_joinSsid, _joinPass);                       // already on it: just keep it first
+    _tryIdx = 0;
+    _join = J_CONNECTED;
+  } else {
+    _join = J_CONNECTING;
+    _connectAt = millis() + 300;                        // after this reply has gone out
+  }
+  reply(200);
+}
+
+void JogDeckSettings::sendStatus() {
+  static const char *names[] = {"idle", "connecting", "connected", "badpw", "notfound"};
+  String o = "{\"state\":\"";
+  o += names[_join];
+  o += "\",\"ip\":";
+  json(o, online() ? WiFi.localIP().toString() : String());
+  o += '}';
+  _server->sendHeader("Cache-Control", "no-store");
+  _server->send(200, "application/json", o);
+}
+
+void JogDeckSettings::handleOrder() {
+  JVal b;
+  if (!parseBody(*_server, b) || b.t != JVal::ARR) { reply(400, "Could not read that"); return; }
+  Net keep[MAX_NETS];
+  int n = 0;
+  for (const JVal &e : b.items) {
+    String ssid = e.t == JVal::OBJ ? e.str("ssid") : e.text();
+    int at = findNet(ssid.c_str());
+    if (at < 0 || at >= _netSaved || n >= MAX_NETS) continue;
+    bool dup = false;
+    for (int j = 0; j < n; j++) dup |= !strcmp(keep[j].ssid, _nets[at].ssid);
+    if (!dup) keep[n++] = _nets[at];
+  }
+  for (int i = 0; i < _netSaved; i++) {
+    bool kept = false;
+    for (int j = 0; j < n; j++) kept |= !strcmp(keep[j].ssid, _nets[i].ssid);
+    if (!kept) Serial.printf("Settings: forgot Wi-Fi %s\n", _nets[i].ssid);
+  }
+  for (int i = 0; i < n; i++) _nets[i] = keep[i];
+  _netSaved = _netCount = n;
   saveNets();
   loadNets();
+  _tryIdx = -1;
   for (int j = 0; j < _netCount; j++)                     // where the one in use is now
     if (!strcmp(_nets[j].ssid, _ssid)) _tryIdx = j;
-  s.send(200, "application/json", "{\"ok\":1}");
+  reply(200);
 }
 
 void JogDeckSettings::handleSave() {
-  WebServer &s = *_server;
+  JVal b;
+  if (!parseBody(*_server, b) || b.t != JVal::OBJ) { reply(400, "Could not read that"); return; }
   bool fieldsChanged = false;
-  for (int i = 0; i < _count; i++) {
-    Field &f = _fields[i];
-    String arg = String("f_") + f.key;
-    if (f.type == T_FILES || !s.hasArg(arg)) continue;
-    String v = s.arg(arg);
-    v.replace("\r", "");
-    switch (f.type) {
-      case T_NUMBER: {
-        long n = constrain(v.toInt(), f.min, f.max);
-        v = String(n);
+  for (size_t i = 0; i < b.keys.size(); i++) {
+    const String &key = b.keys[i];
+    const JVal &in = b.items[i];
+    int tilde = key.indexOf('~');
+    if (tilde > 0) {                                       // "settime~tz": the phone's zone name
+      Field *f = find(key.substring(0, tilde).c_str());
+      if (f && f->type == T_DATETIME && key.endsWith("~tz")) {
+        Preferences p;
+        char k[16];
+        snprintf(k, sizeof(k), "%.13stz", f->key);
+        if (p.begin(_ns, false)) { p.putString(k, in.text().substring(0, 48)); p.end(); }
+      }
+      continue;
+    }
+    Field *f = find(key.c_str());
+    if (!f || f->type == T_FILES) continue;
+    String v;
+    switch (f->type) {
+      case T_NUMBER: v = String(constrain((long)in.text().toInt(), f->min, f->max)); break;
+      case T_TOGGLE: v = (in.t == JVal::BOOL ? in.b : in.text().toInt() != 0) ? "1" : "0"; break;
+      case T_CHOICE: {
+        String opts[64];
+        int n = splitOptions(f->extra, opts, 64);
+        v = String(constrain((long)in.text().toInt(), 0L, (long)max(0, n - 1)));
         break;
       }
-      case T_TOGGLE: v = v.toInt() ? "1" : "0"; break;
-      case T_CHOICE: v = String(max(0L, v.toInt())); break;
-      case T_SECRET: if (!v.length()) continue; break;    // empty: keep the saved one
-      case T_ROWS: v = cleanRows(f, v); break;
-      case T_PICKS: v = cleanPicks(f, v); break;
-      case T_TIME: {                                         // "7:5" -> "07:05"; nonsense: keep the old one
-        int colon = v.indexOf(':');
-        if (colon < 1) continue;
-        int hh = v.substring(0, colon).toInt(), mm = v.substring(colon + 1).toInt();
-        if (hh < 0 || hh > 23 || mm < 0 || mm > 59) continue;
-        char t[6];
-        snprintf(t, sizeof(t), "%02d:%02d", hh, mm);
-        v = t;
+      case T_SECRET:
+        v = in.text();
+        if (!v.length()) continue;                         // empty: keep the saved one
         break;
-      }
-      case T_DATETIME: {                                     // digits only: UTC Unix time
-        String d;
-        for (char ch : v) if (isdigit((uint8_t)ch)) d += ch;
-        v = d.length() <= 12 ? d : String();
-        if (s.hasArg(String("z_") + f.key)) {                 // the phone's zone name, kept beside it
-          String z = s.arg(String("z_") + f.key).substring(0, 48);
-          Preferences p;
-          char k[16];
-          snprintf(k, sizeof(k), "%.13stz", f.key);
-          if (p.begin(_ns, false)) { p.putString(k, z); p.end(); }
+      case T_LIST:
+        if (in.t == JVal::ARR) {
+          for (size_t k = 0; k < in.items.size(); k++) { if (k) v += '\n'; v += in.items[k].text(); }
+        } else v = in.text();
+        v.replace("\r", "");
+        break;
+      case T_ROWS: {
+        RowColumn cols[8];
+        int nc = parseColumns(f->accept, cols, 8);
+        String all;
+        for (const JVal &row : in.items) {
+          if (row.t != JVal::OBJ) continue;
+          String l;
+          for (int c = 0; c < nc; c++) {
+            String part;
+            if (cols[c].kind == "toggle") {
+              const JVal *onv = row.at("on");
+              part = onv && ((onv->t == JVal::BOOL && !onv->b) || onv->text() == "0") ? "0" : "1";
+            } else {
+              part = row.str(cols[c].name.c_str());
+            }
+            part.replace("|", "/");
+            part.replace("\n", " ");
+            if (c) l += " | ";
+            l += part;
+          }
+          all += l + "\n";
         }
+        v = cleanRows(*f, all);
         break;
       }
-      default: break;
+      case T_PICKS: {
+        String all;
+        for (const JVal &p : in.items) {
+          if (p.t != JVal::OBJ) continue;
+          String name = p.str("name");
+          name.replace("|", "");
+          name.replace("\n", " ");
+          all += name + " | " + p.str("id") + "\n";
+        }
+        v = cleanPicks(*f, all);
+        break;
+      }
+      case T_TIME: {                                       // "7:5" -> "07:05"; nonsense: keep the old one
+        String t = in.text();
+        int colon = t.indexOf(':');
+        if (colon < 1) continue;
+        int hh = t.substring(0, colon).toInt(), mm = t.substring(colon + 1).toInt();
+        if (hh < 0 || hh > 23 || mm < 0 || mm > 59) continue;
+        char buf[6];
+        snprintf(buf, sizeof(buf), "%02d:%02d", hh, mm);
+        v = buf;
+        break;
+      }
+      case T_DATETIME: {                                   // digits only: UTC Unix time
+        for (char ch : in.text()) if (isdigit((uint8_t)ch)) v += ch;
+        if (v.length() > 12) v = "";
+        break;
+      }
+      default:
+        v = in.text();
+        v.replace("\r", "");
+        break;
     }
     if (v.length() > MAX_TEXT) {
-      s.send(200, "application/json", String("{\"ok\":0,\"e\":\"") + f.label + " is too long\"}");
+      String e = String(f->label) + " is too long";
+      reply(400, e.c_str());
       return;
     }
-    if (v != f.value) { f.value = v; saveField(f); fieldsChanged = true; }
+    if (v != f->value) { f->value = v; saveField(*f); fieldsChanged = true; }
   }
-  if (s.hasArg("ws") && s.arg("ws").length()) {
-    String ssid = s.arg("ws"), pass = s.arg("wp");
-    if (ssid.length() > 32 || pass.length() > 64) {
-      s.send(200, "application/json", "{\"ok\":0,\"e\":\"That Wi-Fi name or password is too long\"}");
-      return;
-    }
-    addNet(ssid.c_str(), pass.c_str());     // first in the list; joined next
-    _savedWifi = true;
-    _onlineAt = millis();
-    _wasOnline = false;
-    _connectAt = millis() + 500;            // after this reply has gone out
-    Serial.printf("Settings: Wi-Fi %s saved\n", ssid.c_str());
-  }
-  s.send(200, "application/json", "{\"ok\":1}");
+  reply(200);
   if (fieldsChanged) {
     _changed = true;
     if (_onChange) _onChange();
@@ -988,12 +1413,12 @@ void JogDeckSettings::handleSave() {
 
 // Files arrive in pieces. Over Wi-Fi one long request can stall for good
 // part-way (seen at about 45 KB on an ESP32-S3), so the page sends each file
-// as 32 KB pieces, one request each, and retries a piece that fails. Each
-// piece is the request body itself; the X-Key, X-Name, X-At (offset) and
-// X-Total headers say where it belongs. Pieces are added to /.upload and the
-// file is moved into place when the last one is in. A small multipart form
-// (curl -F "f=@pic.png" "http://jogdeck.local/u?k=pictures") is taken whole.
-// Nothing is held in RAM: every piece goes straight to LittleFS.
+// as 32 KB pieces, one request each, and retries a piece that fails:
+// POST /api/files with headers X-Key, X-Name (URL-encoded), X-At (offset) and
+// X-Total (size), the piece as the body. Pieces are added to /.upload and the file is moved into
+// place when the last one is in. A small multipart form
+// (curl -F "f=@pic.png" "http://jogdeck.local/api/files?key=pictures") is taken
+// whole. Nothing is held in RAM: every piece goes straight to LittleFS.
 static const char *UPLOAD_PART = "/.upload";
 
 void JogDeckSettings::handleUpload() {
@@ -1001,6 +1426,7 @@ void JogDeckSettings::handleUpload() {
   if (s.hasRaw()) {
     HTTPRaw &r = s.raw();
     if (r.status == RAW_START) {
+      // the query is not read yet at this point: the page says it in headers too
       size_t at = s.header("X-At").toInt();
       size_t total = s.hasHeader("X-Total") ? (size_t)s.header("X-Total").toInt() : at + s.clientContentLength();
       uploadStart(WebServer::urlDecode(s.header("X-Key")), WebServer::urlDecode(s.header("X-Name")), at, total);
@@ -1013,7 +1439,7 @@ void JogDeckSettings::handleUpload() {
   }
   HTTPUpload &up = s.upload();
   if (up.status == UPLOAD_FILE_START) {
-    uploadStart(s.arg("k"), up.filename, 0, 0);
+    uploadStart(s.arg("key"), up.filename, 0, 0);
   } else if (up.status == UPLOAD_FILE_WRITE) {
     uploadWrite(up.buf, up.currentSize);
   } else {
@@ -1095,13 +1521,10 @@ void JogDeckSettings::uploadEnd(bool aborted) {
 
 void JogDeckSettings::handleUploadDone() {
   if (_uploadError.length()) {
-    String o = "{\"ok\":0,\"e\":";
-    json(o, _uploadError);
-    int code = _uploadError.startsWith("Not enough") || _uploadError.endsWith("full") ? 507 : 400;
-    _server->send(code, "application/json", o + "}");
+    reply(_uploadError.startsWith("Not enough") || _uploadError.endsWith("full") ? 507 : 400, _uploadError.c_str());
     return;
   }
-  _server->send(200, "application/json", "{\"ok\":1}");
+  reply(200);
   if (_uploadDone) {
     _uploadDone = false;
     _changed = true;
@@ -1110,8 +1533,10 @@ void JogDeckSettings::handleUploadDone() {
 }
 
 void JogDeckSettings::handleDelete() {
-  Field *f = find(_server->arg("k").c_str());
-  String name = safeName(_server->arg("n"));
+  JVal body;
+  if (!parseBody(*_server, body)) { reply(400, "Could not read that"); return; }
+  Field *f = find(body.str("key").c_str());
+  String name = safeName(body.str("name"));
   if (f && f->type == T_FILES && name.length() && mountFiles()) {
     String path = f->extra;
     if (!path.endsWith("/")) path += '/';
@@ -1119,7 +1544,7 @@ void JogDeckSettings::handleDelete() {
     _changed = true;
     if (_onChange) _onChange();
   }
-  _server->send(200, "application/json", "{\"ok\":1}");
+  reply(200);
 }
 
 // ── The screen ───────────────────────────────────────────────────────────────
