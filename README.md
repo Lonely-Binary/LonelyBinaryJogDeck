@@ -203,6 +203,39 @@ The files go to LittleFS in the partition the **16M Flash (3MB APP/9.9MB FATFS)*
 `ffat`; it is formatted the first time a program with a `files` field starts. Wi-Fi and values are
 kept in flash (NVS) and survive new uploads.
 
+## Apps: updates over Wi-Fi
+
+`JogDeckApps` lets JogDeck update the program on it, or swap it for another JogDeck project,
+over Wi-Fi, without a computer. Add one line after `JogDeck.begin()`:
+
+```cpp
+#include <JogDeckApps.h>
+#define APP_VERSION "1.2.0"
+
+JogDeckApps.begin("Weather", APP_VERSION);   // the project's folder name and version
+JogDeckApps.begin(settings);                 // or: with a settings page, it takes both from there
+```
+
+- **Hold the wheel UP while switching on**: the Apps screen opens. UP / DOWN to look through the
+  projects, press to update or install, hold to leave. It works even when the program itself
+  would not start properly.
+- `JogDeckApps.open()` opens the same screen from your own menu. Draw your screen again after it.
+- With a settings page, the page gets a **Software** card: this program's version, an update
+  button when there is a newer one, and the other projects to install.
+- Wi-Fi is the one saved by `JogDeckSettings`, shared by every program. A program without a
+  settings page shows the QR code for the setup page the first time.
+
+How it stays safe:
+
+- It only installs when someone asks. The list (`firmware/apps.txt` on the JogDeck install page)
+  and the programs come over HTTPS, with the certificate checked.
+- The program is downloaded in 32 KB pieces into the spare half of the flash, and used only if
+  its SHA-256 matches the list. If anything goes wrong, the half-written copy is thrown away and
+  the program that is running keeps running. Nothing restarts.
+- A new program is on trial: it has to run for 20 seconds (or go to sleep) before it stays. If it
+  restarts before that, JogDeck goes back to the program before and says so on the screen.
+- Your settings, Wi-Fi and files stay through every update.
+
 ## LVGL
 
 With [Lonely Binary LVGL](https://github.com/Lonely-Binary/LonelyBinaryLVGL) installed, the wheel

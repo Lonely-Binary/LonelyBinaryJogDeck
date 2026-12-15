@@ -1,5 +1,6 @@
 // JogDeckSettings - see JogDeckSettings.h for how to use it.
 #include "JogDeckSettings.h"
+#include "JogDeckApps.h"
 #include "JogDeckSettingsPage.h"
 #include <WiFi.h>
 #include <WebServer.h>
@@ -732,6 +733,8 @@ void JogDeckSettings::startServer() {
     s.on("/api/wifi/order", HTTP_POST, [this] { handleOrder(); });
     s.on("/api/files", HTTP_POST, [this] { handleUploadDone(); }, [this] { handleUpload(); });
     s.on("/api/files/delete", HTTP_POST, [this] { handleDelete(); });
+    s.on("/api/apps", HTTP_GET, [this] { sendApps(); });
+    s.on("/api/apps/install", HTTP_POST, [this] { handleInstall(); });
     s.onNotFound([this] { handleNotFound(); });
   }
   _server->begin();
@@ -832,6 +835,7 @@ void JogDeckSettings::loop() {
   if (!_wifiOn) return;
   if (_ap) _dns->processNextRequest();
   if (_serverOn) _server->handleClient();
+  JogDeckApps.runRequested();                 // an install asked for on the page
 
   uint32_t now = millis();
   if (_connectAt && (int32_t)(now - _connectAt) >= 0) {     // a new Wi-Fi from the page
@@ -1023,6 +1027,11 @@ void JogDeckSettings::sendConfig() {
   o += "{\"app\":"; json(o, _program);
   o += ",\"version\":";
   json(o, String(_program) + (_version ? String(" ") + _version : String()) + " \xC2\xB7 JogDeck library " JOGDECK_LIBRARY_VERSION);
+  if (JogDeckApps.begun()) {                   // the Software card
+    o += ",\"software\":{\"id\":"; json(o, JogDeckApps.id());
+    o += ",\"version\":"; json(o, JogDeckApps.version());
+    o += "}";
+  }
   o += ",\"net\":{\"mode\":\""; o += ap ? "ap" : "sta";
   o += "\",\"ssid\":"; json(o, on ? _ssid : "");
   o += ",\"ip\":"; json(o, on ? WiFi.localIP().toString() : String());
@@ -1682,4 +1691,38 @@ void JogDeckSettings::drawScreen() {
   d.drawString(_msg2, tx, y + gap);
   if (_msg3[0]) d.drawString(_msg3, tx, y + 2 * gap);
   d.flush();
+}
+
+// ── Software: this program's version, and the others to install ─────────────
+
+void JogDeckSettings::sendApps() {
+  String o;
+  o.reserve(3072);
+  bool ok = online() && JogDeckApps.check();
+  o += "{\"id\":"; json(o, JogDeckApps.id());
+  o += ",\"version\":"; json(o, JogDeckApps.version());
+  o += ",\"ok\":"; o += ok ? "true" : "false";
+  o += ",\"error\":"; json(o, ok ? "" : (online() ? JogDeckApps.error() : "JogDeck is not on Wi-Fi yet"));
+  o += ",\"apps\":[";
+  for (int i = 0; ok && i < JogDeckApps.count(); i++) {
+    const JogDeckApp &a = JogDeckApps.app(i);
+    if (i) o += ",";
+    o += "{\"id\":"; json(o, a.id);
+    o += ",\"version\":"; json(o, a.version);
+    o += ",\"date\":"; json(o, a.date);
+    o += ",\"size\":"; o += a.size;
+    o += ",\"note\":"; json(o, a.note);
+    o += "}";
+  }
+  o += "]}";
+  _server->send(200, "application/json", o);
+}
+
+void JogDeckSettings::handleInstall() {
+  JVal b;
+  if (!parseBody(*_server, b) || b.t != JVal::OBJ) { reply(400, "Could not read that"); return; }
+  String id = b.str("id");
+  if (!JogDeckApps.find(id.c_str())) { reply(400, "That app is not in the list"); return; }
+  JogDeckApps.requestInstall(id.c_str());
+  reply(200);
 }

@@ -3,8 +3,27 @@
 #include "esp_sleep.h"
 #include "driver/gpio.h"
 #include "driver/rtc_io.h"
+#include "esp_ota_ops.h"
 
 JogDeckClass JogDeck;
+
+// A program installed over Wi-Fi (JogDeckApps) starts on trial. It passes once it
+// has run for 20 seconds, or goes to sleep; until then a restart goes back to the
+// program before. Programs put on over USB are not on trial, so this changes nothing
+// for them.
+extern "C" bool verifyRollbackLater() { return true; }
+
+static void passTrial() {
+  static bool done = false;
+  if (done) return;
+  done = true;
+  esp_ota_img_states_t state;
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  if (running && esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    Serial.println("JogDeck: this program runs well, it stays");
+  }
+}
 
 // Stays in memory during deep sleep
 RTC_DATA_ATTR static int64_t sleptAt = 0;
@@ -22,6 +41,7 @@ bool JogDeckClass::begin(uint8_t rotation) {
   pinMode(JOGDECK_PIN_UP, INPUT);              // the board has the pull-downs
   pinMode(JOGDECK_PIN_DOWN, INPUT);
   pinMode(JOGDECK_PIN_CENTER, INPUT);
+  if (!display.begun()) _upAtStart = digitalRead(JOGDECK_PIN_UP);   // only the first begin() after a start
   pinMode(JOGDECK_PIN_CHARGING, INPUT_PULLUP);
   rgb(0, 0, 0);                                // it remembers its colour through a reset
   _lastTouch = millis();
@@ -50,6 +70,7 @@ JogEvent JogDeckClass::jog() {
   const uint32_t DEBOUNCE_MS = 20, FIRST_REPEAT_MS = 400, REPEAT_MS = 120, HOLD_MS = 600;
 
   uint32_t now = millis();
+  if (now > 20000) passTrial();
   uint8_t  pin = digitalRead(JOGDECK_PIN_UP)       ? JOGDECK_PIN_UP
                  : digitalRead(JOGDECK_PIN_DOWN)   ? JOGDECK_PIN_DOWN
                  : digitalRead(JOGDECK_PIN_CENTER) ? JOGDECK_PIN_CENTER
@@ -172,6 +193,7 @@ static void holdPin(int pin, int level) {
 }
 
 void JogDeckClass::sleep(uint32_t wakeAfterSeconds) {
+  passTrial();                       // it got far enough to sleep: it works
   speaker.end();
 
   // The screen's light is on when its pin is LOW, so off is HIGH

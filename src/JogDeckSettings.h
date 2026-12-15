@@ -265,6 +265,8 @@ class JogDeckSettings {
   void handleConnect();
   void sendStatus();
   void handleOrder();
+  void sendApps();
+  void handleInstall();
   void reply(int code, const char *error = nullptr);
   void joinNow(const char *ssid, const char *pass);
   void handleUpload();
