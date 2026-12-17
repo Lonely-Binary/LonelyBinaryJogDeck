@@ -17,6 +17,9 @@
         if (JogDeck.idle() > 60000)   JogDeck.sleep();
       }
 
+  Switching off: JogDeck.powerOff(), the "Power off" card of the settings
+  menu, or JogDeck.autoOff(minutes). A press of the wheel switches it on.
+
   JogDeck.display is an LB_Display from the Lonely Binary Display library, so
   everything that library can draw works here.
 
@@ -26,7 +29,7 @@
 #define LONELY_BINARY_JOGDECK_H
 
 // This library's version: the same number as library.properties and CHANGELOG.md
-#define JOGDECK_LIBRARY_VERSION "0.6.1"
+#define JOGDECK_LIBRARY_VERSION "0.7.0"
 
 #include <Arduino.h>
 #include <LonelyBinaryDisplay.h>
@@ -52,7 +55,8 @@ enum JogEvent {
   JOG_UP,        // pushed up; repeats while you hold it there
   JOG_DOWN,      // pushed down; repeats while you hold it there
   JOG_CENTER,    // pressed in and let go
-  JOG_HOLD,      // pressed in and held
+  JOG_HOLD,      // pressed in and held (0.6 s). With the settings menu set
+                 // up (JogDeckSettings or JogDeckApps): when it is let go, before 3 s
 };
 
 // What ended the last sleep
@@ -114,13 +118,94 @@ class JogDeckClass {
   // The wheel was held UP when JogDeck was powered on or reset (JogDeckApps opens the Apps screen then)
   bool upAtStart() const { return _upAtStart; }
 
+  // ── Power off ──────────────────────────────────────────────────────────
+  // JogDeck has no power switch; this is the next best thing. A short
+  // goodbye on the screen, the light fades out, sound, LED, Wi-Fi and the
+  // screen are switched off, and it waits until the wheel is let go. Then
+  // deep sleep, until the wheel is pressed in (UP and DOWN do not wake it,
+  // so a bump in a bag does not either). The press starts the sketch again
+  // from setup(); settings and Wi-Fi are kept as always. Also on USB power.
+  // This function does not return.
+  // The settings menu has it as "Power off"; "~off" on Serial does it too.
+  void powerOff();
+  // The program's own last words, e.g. save where it was. Called by
+  // powerOff() before the goodbye; it must not wait for the wheel.
+  void onPowerOff(void (*fn)()) { _offFn = fn; }
+  // Power off after this many minutes without the wheel being touched;
+  // 0 (the default) never. Checked in jog(), so the program must call jog().
+  // stayAwake() counts from zero again (e.g. while music plays).
+  void autoOff(uint16_t minutes) { _autoOffMs = minutes * 60000UL; }
+  // After begin(): this start was the press that turned it on again after
+  // powerOff() (wokeBy() is then WOKE_CENTER)
+  bool wokeFromPowerOff() const { return _fromOff; }
+  // The press that wakes JogDeck (from powerOff() or sleep()) is not a
+  // command: jog() and held() see nothing until it is let go.
+
+  // ── The settings menu ──────────────────────────────────────────────────
+  // In a program with JogDeckSettings or JogDeckApps, holding the wheel in
+  // for 3 seconds opens the settings menu: Wi-Fi, this program's settings,
+  // Apps, About, Power off and Reset. From 0.6 s a ring fills on the screen;
+  // let go before it is full and jog() gives the program its JOG_HOLD (so
+  // JOG_HOLD comes when the wheel is let go, not while it is still held).
+  // While the menu is open, jog() does not return: the menu draws the screen
+  // and has the wheel. When it closes, the screen the program had is put
+  // back as it was (and the font and text colours too), so a program needs
+  // no code for it. Values changed in the menu come like the phone page's:
+  // settings.changed() and onChange, after the menu has closed.
+  bool menuOpen() const { return _menuOpen; }
+  // true once after the menu was on the screen, for a program that wants to
+  // draw its screen again itself
+  bool menuClosed() { bool c = _menuClosed; _menuClosed = false; return c; }
+  // A part where holding in must stay the program's own (a game, a timed
+  // light painting): menuPause() ... menuResume(). They can nest.
+  void menuPause() { _menuQuiet++; }
+  void menuResume() { if (_menuQuiet) _menuQuiet--; }
+  bool menuPaused() const { return _menuQuiet > 0; }
+  // Open the menu now, e.g. from the program's own menu. False if there is none.
+  bool openMenu();
+  // For JogDeckSettings and JogDeckApps: what opens the menu, and what runs
+  // once it has closed and the program's screen is back
+  void setMenu(void (*open)(), void (*closed)() = nullptr) { _menuFn = open; _menuAfter = closed; }
+  bool hasMenu() const { return _menuFn != nullptr; }
+  // Test without touching the board: a line "~menu" on Serial opens the menu,
+  // and in it "~u", "~d", "~c" (press) and "~h" (hold) move the wheel;
+  // "~off" powers off (in or out of the menu). Only
+  // lines that start with "~" are read, so the program's own Serial is left alone.
+  // The next whole "~" line from Serial, without the "~" (nullptr if none)
+  const char *serialCommand();
+
  private:
   void unlockPins();
+  JogEvent holdGauge();
+  void drawGauge(uint32_t heldMs);
+  void saveScreen();
+  void restoreScreen();
+  void runMenu();
+  void goodbye();
+  void deepSleep(uint64_t wakePins, uint32_t wakeAfterSeconds);
+
+  void   (*_menuFn)() = nullptr;
+  void   (*_menuAfter)() = nullptr;
+  bool     _menuOpen = false, _menuClosed = false;
+  uint8_t  _menuQuiet = 0;
+  uint16_t *_saved = nullptr;                  // the program's screen, while the menu is on it
+  bool     _screenSaved = false;
+  const LB_Font *_savedFont = nullptr;
+  uint32_t _savedFg = 0, _savedBg = 0;
+  bool     _savedOpaque = false;
+  uint8_t  _savedSize = 1, _savedBright = 100;
+  int16_t  _gaugeShown = -1;
+  char     _serialLine[80];
+  uint8_t  _serialLen = 0;
 
   uint8_t  _brightness = 100;
   JogWake  _wokeBy = WOKE_NOT;
   uint32_t _slept = 0;
   bool     _upAtStart = false;
+  bool     _fromOff = false;
+  bool     _wakeHeld = false;                  // held(): the wake press is not let go yet
+  void   (*_offFn)() = nullptr;
+  uint32_t _autoOffMs = 0;
 
   uint32_t _lastTouch = 0;
   uint8_t  _candidate = 0, _pressed = 0;       // the pin in use, 0 = none

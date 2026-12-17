@@ -23,6 +23,9 @@
     - It only installs when someone says so. The list and the programs come
       from the JogDeck install page over HTTPS (the certificate is checked),
       and a program is used only if its SHA-256 matches the list.
+    - Holding the wheel in for 3 seconds opens the settings menu (Wi-Fi,
+      Apps, About, Reset, and the program's own settings if it has a
+      JogDeckSettings page): see JogDeckSettings.h.
     - A program installed this way is on trial: if it has not run for 20
       seconds (or gone to sleep) before the next restart, JogDeck goes back to
       the one before and says so. Your settings, Wi-Fi and files stay.
@@ -87,10 +90,13 @@ class JogDeckAppsClass {
 
   // For JogDeckSettings: the phone page asks for an install, the next loop() runs it
   void requestInstall(const char *id);
+  // For the settings menu: the program's settings, or a page of our own for a program without one
+  JogDeckSettings *settingsForMenu();
   void runRequested();
   static int compare(const char *a, const char *b);   // versions: <0, 0, >0
 
  private:
+  void  openScreen();
   bool  ensureWifi(bool interactive);
   void  restoreWifi();
   void  drawList(int sel);

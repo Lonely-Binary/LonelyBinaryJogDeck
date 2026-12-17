@@ -2,6 +2,7 @@
 #include "JogDeckSettings.h"
 #include "JogDeckApps.h"
 #include "JogDeckSettingsPage.h"
+#include "JogDeckMenu.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -432,6 +433,8 @@ void JogDeckSettings::load() {
     strlcpy(_pass, _nets[0].pass, sizeof(_pass));
   }
   _loaded = true;
+  _active = this;
+  JogDeck.setMenu(JogDeckMenu::open, JogDeckMenu::closed);         // hold the wheel in 3 s: the menu
 }
 
 void JogDeckSettings::saveField(Field &f) {
@@ -439,6 +442,22 @@ void JogDeckSettings::saveField(Field &f) {
   if (!p.begin(_ns, false)) return;
   p.putString(f.key, f.value);
   p.end();
+}
+
+// A value from the page or the menu: kept only if it changed
+bool JogDeckSettings::storeValue(Field &f, const String &value) {
+  if (value == f.value) return false;
+  f.value = value;
+  saveField(f);
+  return true;
+}
+
+// While the menu is on the screen the program is not running: its onChange
+// waits until the menu has closed (JogDeckMenu calls it then)
+void JogDeckSettings::noteChanged() {
+  _changed = true;
+  if (JogDeck.menuOpen()) _changePending = true;
+  else if (_onChange) _onChange();
 }
 
 // ── Reading values ───────────────────────────────────────────────────────────
@@ -832,6 +851,11 @@ void JogDeckSettings::end() {
 }
 
 void JogDeckSettings::loop() {
+  if (!JogDeck.menuOpen() && !JogDeck.menuPaused() && JogDeck.hasMenu()) {   // "~menu" on Serial
+    const char *cmd = JogDeck.serialCommand();
+    if (cmd && !strcmp(cmd, "menu")) JogDeck.openMenu();
+    else if (cmd && !strcmp(cmd, "off")) { end(); JogDeck.powerOff(); }
+  }
   if (!_wifiOn) return;
   if (_ap) _dns->processNextRequest();
   if (_serverOn) _server->handleClient();
@@ -1144,6 +1168,8 @@ void JogDeckSettings::sendConfig() {
             int most = cols[c].arg.toInt();
             if (most > 0 && most <= 8) o += ",\"w\":\"0 0 96px\"";
           }
+          if (cols[c].kind == "text" && cols[c].arg.toInt() > 60)
+            o += ",\"w\":\"1 1 100%\"";             // a web address: a line of its own
           if (cols[c].kind == "choice") {
             if (firstChoice < 0) firstChoice = c;
             o += ",\"opts\":[";
@@ -1255,19 +1281,41 @@ void JogDeckSettings::handleConnect() {
   if (!parseBody(*_server, b) || b.t != JVal::OBJ) { reply(400, "Could not read that"); return; }
   String ssid = b.str("ssid"), pass = b.str("pass");
   if (!ssid.length() || ssid.length() > 32 || pass.length() > 64) { reply(400, "That Wi-Fi name or password is too long"); return; }
-  int at = findNet(ssid.c_str());
-  if (!pass.length() && at >= 0) pass = _nets[at].pass;   // saved: keep its password
-  strlcpy(_joinSsid, ssid.c_str(), sizeof(_joinSsid));
-  strlcpy(_joinPass, pass.c_str(), sizeof(_joinPass));
-  if (online() && WiFi.SSID() == ssid && (!b.str("pass").length() || pass == _pass)) {
+  startJoin(ssid.c_str(), pass.c_str());
+  reply(200);
+}
+
+// Join a network from the page or the menu. An empty password for a saved one
+// uses the saved password. loop() tries it; it is saved (first in the list)
+// only once it works, and _join says how it went.
+void JogDeckSettings::startJoin(const char *ssid, const char *pass) {
+  String p = pass;
+  int at = findNet(ssid);
+  if (!p.length() && at >= 0) p = _nets[at].pass;       // saved: keep its password
+  strlcpy(_joinSsid, ssid, sizeof(_joinSsid));
+  strlcpy(_joinPass, p.c_str(), sizeof(_joinPass));
+  if (online() && WiFi.SSID() == ssid && (!pass[0] || p == _pass)) {
     addNet(_joinSsid, _joinPass);                       // already on it: just keep it first
     _tryIdx = 0;
     _join = J_CONNECTED;
   } else {
     _join = J_CONNECTING;
-    _connectAt = millis() + 300;                        // after this reply has gone out
+    _connectAt = millis() + 300;                        // after the page's reply has gone out
   }
-  reply(200);
+}
+
+// Forget saved network i (the one in use stays joined until it drops)
+void JogDeckSettings::forgetNet(int i) {
+  if (i < 0 || i >= _netSaved) return;
+  Serial.printf("Settings: forgot Wi-Fi %s\n", _nets[i].ssid);
+  for (int j = i; j < _netSaved - 1; j++) _nets[j] = _nets[j + 1];
+  _netSaved--;
+  _netCount = _netSaved;
+  saveNets();
+  loadNets();
+  _tryIdx = -1;
+  for (int j = 0; j < _netCount; j++)                     // where the one in use is now
+    if (!strcmp(_nets[j].ssid, _ssid)) _tryIdx = j;
 }
 
 void JogDeckSettings::sendStatus() {
@@ -1412,13 +1460,10 @@ void JogDeckSettings::handleSave() {
       reply(400, e.c_str());
       return;
     }
-    if (v != f->value) { f->value = v; saveField(*f); fieldsChanged = true; }
+    if (storeValue(*f, v)) fieldsChanged = true;
   }
   reply(200);
-  if (fieldsChanged) {
-    _changed = true;
-    if (_onChange) _onChange();
-  }
+  if (fieldsChanged) noteChanged();
 }
 
 // Files arrive in pieces. Over Wi-Fi one long request can stall for good
@@ -1537,8 +1582,7 @@ void JogDeckSettings::handleUploadDone() {
   reply(200);
   if (_uploadDone) {
     _uploadDone = false;
-    _changed = true;
-    if (_onChange) _onChange();
+    noteChanged();
   }
 }
 
@@ -1551,8 +1595,7 @@ void JogDeckSettings::handleDelete() {
     String path = f->extra;
     if (!path.endsWith("/")) path += '/';
     LittleFS.remove(path + name);
-    _changed = true;
-    if (_onChange) _onChange();
+    noteChanged();
   }
   reply(200);
 }
@@ -1664,6 +1707,7 @@ void JogDeckSettings::showAddress(uint32_t waitMs) {
     begin(waitMs);                       // or opens the setup network
   }
   JogDeck.jog();                         // drop the press that opened this
+  JogDeck.menuPause();                   // here a hold opens setup, not the menu
   _shownHash = 0;                        // draw at once
   for (;;) {
     loop();
@@ -1673,6 +1717,7 @@ void JogDeckSettings::showAddress(uint32_t waitMs) {
     else if (e != JOG_NONE) break;
     delay(10);
   }
+  JogDeck.menuResume();
   _shownHash = 0;
 }
 

@@ -1,5 +1,6 @@
 #include "JogDeckApps.h"
 #include "JogDeckSettings.h"
+#include "JogDeckMenu.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
@@ -102,6 +103,7 @@ void JogDeckAppsClass::begin(const char *id, const char *version, JogDeckSetting
     _apps = (JogDeckApp *)(psramFound() ? ps_malloc(n) : malloc(n));
   }
   _begun = true;
+  JogDeck.setMenu(JogDeckMenu::open, JogDeckMenu::closed);            // hold the wheel in 3 s: the settings menu
   Serial.printf("Apps: %s %s\n", _id, _version);
   afterStart();
 
@@ -328,8 +330,22 @@ void JogDeckAppsClass::progress(const JogDeckApp &a, int pct, const char *what) 
 
 // ── The Apps screen ──────────────────────────────────────────────────────────
 
+JogDeckSettings *JogDeckAppsClass::settingsForMenu() {
+  if (_settings) return _settings;
+  if (!_begun) return nullptr;
+  if (!_own) _own = new JogDeckSettings(_id, _version);
+  _own->load();
+  return _own;
+}
+
 void JogDeckAppsClass::open() {
   if (!_begun) return;
+  JogDeck.menuPause();                           // a hold here goes back, it does not open the menu
+  openScreen();
+  JogDeck.menuResume();
+}
+
+void JogDeckAppsClass::openScreen() {
   waitRelease();
   if (!ensureWifi(true)) { restoreWifi(); waitRelease(); return; }
   for (;;) {
