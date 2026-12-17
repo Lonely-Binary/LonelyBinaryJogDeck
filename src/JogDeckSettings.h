@@ -67,7 +67,8 @@
 
   ── Rows ───────────────────────────────────────────────────────────────────
   columns says what each row holds, "name:kind[:arg]" joined with "|":
-      text:20         text, at most 20 characters (no arg: 40)
+      text:20         text, at most 20 characters (no arg: 40; up to 200,
+                      and over 60 gets a line of its own: a web address)
       upper:7         text in CAPITALS, at most 7 characters
       choice:A,B,C    one of these (kept as its text)
       toggle          on/off (kept as 1 or 0); the row's on/off switch
@@ -125,6 +126,41 @@
     address()      "http://192.168.1.23" (or the setup address)
     apName()       "JogDeck-4F2A"
 
+  ── The menu on JogDeck itself ─────────────────────────────────────────────
+  Hold the wheel in for 3 seconds, in any program: a ring fills from 0.6 s,
+  and when it is full the settings menu opens. Let go before that and the
+  program gets its JOG_HOLD as always (it comes when the wheel is let go).
+  Cards, one at a time: UP / DOWN move, press opens, hold goes back.
+    Wi-Fi          the saved networks with their signal: press one to use it
+                   now. Nearby networks (open ones join at once; a password is
+                   typed with the wheel, or on the phone with the QR code),
+                   set up on the phone, forget a network.
+    Brightness, Volume, Time zone
+                   only when the program has such a setting (key "bright",
+                   "volume", "tz" or "zone", or a label that starts so). A
+                   text time zone (a POSIX TZ string) gets a list of cities.
+    <program>      every other setting: number, toggle, choice and time are
+                   set right there; text, secret, list, rows, picks, files and
+                   dateTime show "on your phone" and the QR code of the page.
+    Apps           the JogDeckApps screen: update, or install another project
+    About          program and library version, IP, jogdeck.local, battery,
+                   and the QR code of the page
+    Power off      asked once (press: off, hold: back); JogDeck.powerOff():
+                   a goodbye, then off until the wheel is pressed in, which
+                   starts the program again. Settings and Wi-Fi are kept.
+    Reset          forget all Wi-Fi, or a factory reset (every program's
+                   settings, Wi-Fi and files), each asked twice
+  The program does nothing for it: while the menu is open jog() does not
+  return, and the program's screen is put back when it closes. A value set
+  in the menu is kept like one from the page: changed() is true and
+  onChange runs, once the menu has closed.
+    openMenu()     open it from the program's own menu
+    JogDeck.menuOpen(), JogDeck.menuClosed(), menuPause() / menuResume(): see
+                   LonelyBinaryJogDeck.h
+  On Serial: "~menu" opens it, then "~u" "~d" "~c" "~h" move the wheel,
+  "~t text" types text into a password, "~close" closes it. "~off" powers
+  off, in the menu or not. Each screen is printed as a line starting "Menu:".
+
   ── The screen ─────────────────────────────────────────────────────────────
     showAddress()       the "SETTINGS" menu item in one call: joins Wi-Fi if the
                         program has not yet, shows the code and the address
@@ -165,6 +201,7 @@
 
 class WebServer;
 class DNSServer;
+class JogDeckMenu;
 
 class JogDeckSettings {
  public:
@@ -219,6 +256,10 @@ class JogDeckSettings {
   String address();
   const char *apName();
   const char *program() const { return _program; }
+  // The settings menu on JogDeck (see above). False if it could not open.
+  bool openMenu() { if (!_loaded) load(); return JogDeck.openMenu(); }
+  // The settings of this program (the last one loaded): what the menu shows
+  static JogDeckSettings *active() { return _active; }
 
   // ── The screen ────────────────────────────────────────────────────────
   void showAddress(uint32_t waitMs = 10000);
@@ -228,6 +269,7 @@ class JogDeckSettings {
   const char *message(int which);
 
  private:
+  friend class JogDeckMenu;
   enum Type : uint8_t { T_TEXT, T_SECRET, T_NUMBER, T_TOGGLE, T_CHOICE, T_LIST, T_FILES, T_ROWS, T_TIME, T_DATETIME, T_PICKS };
   struct Field {
     const char *key, *label, *help, *extra, *accept, *hint, *guess, *group;
@@ -249,6 +291,10 @@ class JogDeckSettings {
   void   makeQr(const char *text);
   String cleanRows(const Field &f, const String &in);
   String cleanPicks(const Field &f, const String &in);
+  bool   storeValue(Field &f, const String &value);   // keep it if it changed
+  void   noteChanged();                              // changed() and onChange
+  void   startJoin(const char *ssid, const char *pass);   // tried first, saved once it works
+  void   forgetNet(int i);
   // Wi-Fi networks
   void   loadNets();
   void   saveNets();
@@ -314,6 +360,8 @@ class JogDeckSettings {
   uint32_t   _joinAt = 0;
   volatile uint16_t _joinReason = 0;  // why the Wi-Fi last dropped (from the Wi-Fi task)
   bool       _eventsOn = false;
+  bool       _changePending = false;    // onChange waits until the menu has closed
+  static inline JogDeckSettings *_active = nullptr;
 
   char     _msg1[40] = {0}, _msg2[40] = {0}, _msg3[48] = {0}, _qrText[64] = {0};
   uint32_t _shownHash = 0;

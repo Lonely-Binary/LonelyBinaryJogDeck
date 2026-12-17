@@ -3,6 +3,20 @@
 What changed in each version of the Lonely Binary JogDeck library, newest first.
 Version numbers follow [Semantic Versioning](https://semver.org): a new feature raises the middle number, a fix raises the last one.
 
+## 0.7.0 · 2026-12-17
+- A settings menu on JogDeck itself, in every program with `JogDeckSettings` or `JogDeckApps`: hold the wheel in for 3 seconds. A ring fills from 0.6 s; when it is full the menu opens. Cards, one at a time: UP / DOWN move, press opens, hold goes back.
+  - Wi-Fi: the saved networks with their signal, press one to use it now; nearby networks (open ones join at once, a password is typed letter by letter with the wheel or on the phone); forget a network.
+  - Brightness, Volume and Time zone, when the program has such a setting (a text time zone gets a list of cities).
+  - The program's own settings: numbers, on/off, choices and times are set right there; the rest shows the QR code of the phone page.
+  - Apps, About (versions, IP, jogdeck.local, battery, the page's QR code), Power off (asked once) and Reset (forget all Wi-Fi, factory reset, each asked twice).
+  - The program needs no change: while the menu is open `jog()` does not return, and the program's screen, font and text colours are put back when it closes. Values set there come like the page's: `changed()` and `onChange`.
+  - On Serial, `~menu` opens it and `~u` `~d` `~c` `~h` move the wheel, for testing.
+- `JOG_HOLD` now comes when the wheel is let go (after 0.6 s, before 3 s) in programs that have the menu. Programs without `JogDeckSettings` or `JogDeckApps` are as before.
+- Power off, in every program: `JogDeck.powerOff()` shows a goodbye, fades the light, switches off sound, RGB light, Wi-Fi and the screen, and sleeps until the wheel is pressed in (UP and DOWN do not wake it); the press starts the program again. Also as Power off in the settings menu and `~off` on Serial. New: `JogDeck.autoOff(minutes)` (off by default), `onPowerOff(fn)`, `wokeFromPowerOff()`.
+- The press that wakes JogDeck from `sleep()` or `powerOff()` is no longer seen by `held()` until it is let go (as `jog()` already did), so a program that checks `held(JOG_CENTER)` at the start does not open its Wi-Fi setup after waking.
+- New: `JogDeck.menuOpen()`, `menuClosed()`, `menuPause()` / `menuResume()`, `openMenu()` and `settings.openMenu()`.
+- Settings page, rows: a text column longer than 60 characters (a web address) gets a line of its own under the others, instead of a narrow box beside them.
+
 ## 0.6.1 · 2026-12-15
 - Apps screens: messages show in their real colours (teal, orange-red) instead of cut-down ones.
 

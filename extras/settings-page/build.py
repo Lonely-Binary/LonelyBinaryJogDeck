@@ -32,6 +32,8 @@ PATCHES = [
     # a hidden row only fades; as a list row (_r) it was laid out side by side
     ('"_rc"+(!1===i.on?" _r off":"")', '"_rc"+(!1===i.on?" off":"")'),
     ('._r.off ._rf{opacity:.5}', '._r.off ._rf,._rc.off ._rf{opacity:.5}'),
+    # a long column of a row (a web address) takes a line of its own
+    ('._rf{display:flex;gap:6px}', '._rf{display:flex;flex-wrap:wrap;gap:6px}'),
 ]
 for old, new in PATCHES:
     n = page.count(old)

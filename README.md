@@ -58,7 +58,7 @@ pixels. Drawing goes into memory first; `flush()` shows the finished picture, so
 |---|---|
 | `JOG_UP`, `JOG_DOWN` | pushed; repeats while you hold it there |
 | `JOG_CENTER` | pressed in and let go |
-| `JOG_HOLD` | pressed in and held |
+| `JOG_HOLD` | pressed in and held (0.6 s); in a program with the [settings menu](#settings-menu-on-jogdeck), when it is let go |
 | `JOG_NONE` | nothing |
 
 For things that go on while you hold the wheel, ask `JogDeck.held(JOG_UP)`, `held(JOG_DOWN)` or
@@ -71,6 +71,9 @@ if (JogDeck.held(JOG_DOWN)) reelIn();
 
 `JogDeck.idle()` is the time since the last touch in milliseconds. `JogDeck.stayAwake()` starts it
 from zero again.
+
+The press that switches JogDeck on again (after [`powerOff()`](#power-off) or `sleep()`) is not a
+command: `jog()` and `held()` see nothing until it is let go.
 
 ## Speaker
 
@@ -117,6 +120,32 @@ JogDeck has no power switch, so on battery your sketch should sleep when nobody 
   keep its value.
 - DOWN cannot wake it: deep sleep only listens to GPIO0 - GPIO21, and DOWN is on GPIO42.
 - Sleep still uses a little current. Unplug the battery if you put JogDeck away for long.
+
+## Power off
+
+JogDeck has no power switch; `powerOff()` is the next best thing. It shows a short goodbye, fades
+the screen's light out, switches off the sound, the RGB light, Wi-Fi and the screen, waits until
+the wheel is let go, and sleeps until the wheel is **pressed in**. That press starts the program
+again from `setup()`; settings and Wi-Fi are kept as always. UP and DOWN do not wake it, so a bump in
+a bag does not either.
+
+| | |
+|---|---|
+| `JogDeck.powerOff()` | off now; it does not return |
+| `JogDeck.autoOff(10)` | off after 10 minutes without the wheel being touched (checked in `jog()`; `stayAwake()` counts from zero again). `autoOff(0)`, the default, never |
+| `JogDeck.onPowerOff(save)` | `save()` runs first, e.g. to keep where the program was |
+| `JogDeck.wokeFromPowerOff()` | this start was the press after `powerOff()` (`wokeBy()` is `WOKE_CENTER`) |
+
+In every program with the [settings menu](#settings-menu-on-jogdeck): hold the wheel in for 3
+seconds, **Power off**, press. `~off` on Serial does the same.
+
+- On USB it switches off too. The USB serial port goes away while it is off; press the wheel in
+  before uploading, or hold BOOT and press RESET. The battery still charges while it is off: the
+  charger works without the ESP32-S3.
+- Off is deep sleep, not a cut-off: a little current still flows. Some of it is fixed by the board:
+  the battery-voltage divider (two 100 kΩ resistors, so about 20 µA at 4.2 V), the 3.3 V regulator
+  of the battery, the speaker amplifier, which has no off pin (it gets no clock or data while
+  off), and the parts on the ESP32-S3 board itself. Unplug the battery if you put JogDeck away for weeks.
 
 ## Settings page
 
@@ -189,12 +218,13 @@ can also go up in one go: `curl -F "f=@pic.png" "http://jogdeck.local/api/files?
 | `settings.drawScreen()` | the code and two lines of text, ready made |
 | `settings.drawQr(x, y)`, `message(1)`, `message(2)` | the same parts, to draw in your own style |
 
-**Finding the page later:** give your menu a SETTINGS item that calls `settings.showAddress()`.
+**Finding the page later:** hold the wheel in for 3 seconds and open **About** in the
+[settings menu](#settings-menu-on-jogdeck), or give your menu a SETTINGS item that calls `settings.showAddress()`.
 It shows the IP number (Android phones often cannot open `.local` names) and a code that opens
 it; the IP is also printed on Serial when the Wi-Fi connects.
 
 **Back to setup:** hold the wheel in while JogDeck starts (switching on or RESET, not waking from
-sleep), or let your program call `settings.openSetup()`, as `06_Settings` does on a long press.
+sleep or power off), or let your program call `settings.openSetup()`, as `06_Settings` does on a long press.
 
 The page's source is in `extras/settings-page`; after changing it, run
 `python3 extras/settings-page/build.py` to make `src/JogDeckSettingsPage.h` again.
@@ -202,6 +232,41 @@ The page's source is in `extras/settings-page`; after changing it, run
 The files go to LittleFS in the partition the **16M Flash (3MB APP/9.9MB FATFS)** scheme calls
 `ffat`; it is formatted the first time a program with a `files` field starts. Wi-Fi and values are
 kept in flash (NVS) and survive new uploads.
+
+## Settings menu on JogDeck
+
+In every program with `JogDeckSettings` or `JogDeckApps`, **hold the wheel in for 3 seconds**: a ring
+fills on the screen from 0.6 s, and when it is full the settings menu opens. Let go before that and
+the program gets its `JOG_HOLD` as always; it comes when the wheel is let go.
+
+The menu shows one card at a time: UP / DOWN move, press opens, hold goes back.
+
+| Card | What it does |
+|---|---|
+| Wi-Fi | the saved networks with their signal: press one to use it now. Nearby networks: open ones join at once, a password is typed letter by letter with the wheel (hold for Done, Delete, abc / ABC / 123 / symbols) or on the phone. Add on the phone, forget a network |
+| Brightness, Volume, Time zone | only when the program has such a setting (key `bright`, `volume`, `tz` or `zone`). A text time zone (a POSIX TZ string) gets a list of cities |
+| *the program* | its other settings: numbers, on/off, choices and times are set right there; text, lists, rows, files and secrets show the QR code of the phone page |
+| Apps | the Apps screen: update, or install another project |
+| About | the program's and the library's version, IP, jogdeck.local, battery, the page's QR code |
+| Power off | asked once (press: off, hold: back): [`JogDeck.powerOff()`](#power-off). Pressing the wheel in starts the program again |
+| Reset | forget all Wi-Fi, or a factory reset (every program's settings, Wi-Fi and files), each asked twice |
+
+A program needs no code for it. While the menu is open, `jog()` does not return: the menu draws
+the screen and has the wheel. When it closes, the program's screen is put back as it was, with
+its font and text colours. A value set in the menu is saved like one from the phone page, so
+`settings.changed()` and `onChange` tell the program, once the menu has closed.
+
+| | |
+|---|---|
+| `settings.openMenu()` | open it from your own menu |
+| `JogDeck.menuOpen()` | it is on the screen now (for code that runs in a callback or another task) |
+| `JogDeck.menuClosed()` | true once after it closed, if you would rather draw your screen again |
+| `JogDeck.menuPause()` / `menuResume()` | a part where a long press must stay yours, such as a game |
+
+For testing without touching the board, send `~menu` on Serial; then `~u`, `~d`, `~c` (press),
+`~h` (hold), `~t text` (type into a password) and `~close`; `~off` powers off. Each screen is printed as a line that
+starts with `Menu:`. Only lines that start with `~` are read, so the program's own Serial commands
+are left alone.
 
 ## Apps: updates over Wi-Fi
 
