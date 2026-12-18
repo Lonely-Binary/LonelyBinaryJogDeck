@@ -9,6 +9,7 @@
 // ── Start and stop ───────────────────────────────────────────────────────────
 
 bool JogDeckSpeaker::begin() {
+  if (_muted) return false;
   if (_tx && _player) return true;             // never wait for the sound that is playing
   if (!_lock) _lock = xSemaphoreCreateMutex();
   if (!_queue) _queue = xQueueCreate(QUEUE_LENGTH, sizeof(Sound));
@@ -53,7 +54,7 @@ void JogDeckSpeaker::end() {
   stop();
   wait();
   xSemaphoreTake(_lock, portMAX_DELAY);
-  i2s_channel_disable(_tx);
+  if (!_cut) i2s_channel_disable(_tx);         // silence() may have already
   i2s_del_channel(_tx);
   _tx = nullptr;
   xSemaphoreGive(_lock);
@@ -154,12 +155,21 @@ bool JogDeckSpeaker::playWav(fs::FS &fs, const char *path) {
 }
 
 bool JogDeckSpeaker::write(const int16_t *samples, size_t count, uint32_t sampleRate) {
+  if (_muted) {                      // as long as it would have played, then no
+    uint32_t ms = count * 1000 / (sampleRate >= 8000 ? sampleRate : 8000);
+    delay(ms ? ms : 1);
+    return false;
+  }
   if (sampleRate < 8000 || sampleRate > 48000 || !begin()) return false;
-  while (_waiting > 0) delay(1);
+  while (_waiting > 0 && !_muted) delay(1);
   int16_t stereo[CHUNK_FRAMES * 2];
   uint32_t round = _round;
   bool ok = true;
   xSemaphoreTake(_lock, portMAX_DELAY);
+  if (_muted || !_tx) {
+    xSemaphoreGive(_lock);
+    return false;
+  }
   ok = setRate(sampleRate);
   while (ok && count && round == _round) {
     size_t n = min(count, (size_t)CHUNK_FRAMES);
@@ -183,6 +193,19 @@ void JogDeckSpeaker::wait() {
 }
 
 void JogDeckSpeaker::stop() { _round++; }
+
+void JogDeckSpeaker::silence() {
+  _muted = true;
+  _round++;                          // what plays or waits stops after its chunk
+  if (!_tx || !_lock) return;
+  // A write() or the player has the channel for one chunk at most (6 ms at
+  // 44.1 kHz); then stopping the clock cuts off what is left in the buffers
+  if (xSemaphoreTake(_lock, pdMS_TO_TICKS(1500)) != pdTRUE) return;
+  if (_tx && !_cut) i2s_channel_disable(_tx);
+  _cut = true;
+  _quietAt = millis();
+  xSemaphoreGive(_lock);
+}
 
 // ── The background task ──────────────────────────────────────────────────────
 

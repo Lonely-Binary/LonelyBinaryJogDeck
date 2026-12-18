@@ -855,6 +855,7 @@ void JogDeckSettings::loop() {
     const char *cmd = JogDeck.serialCommand();
     if (cmd && !strcmp(cmd, "menu")) JogDeck.openMenu();
     else if (cmd && !strcmp(cmd, "off")) { end(); JogDeck.powerOff(); }
+    else if (cmd && !strcmp(cmd, "charge")) JogDeck.showCharging();
   }
   if (!_wifiOn) return;
   if (_ap) _dns->processNextRequest();

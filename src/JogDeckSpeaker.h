@@ -45,6 +45,13 @@ class JogDeckSpeaker {
   // Give the pins back. The next sound starts the speaker again.
   void end();
 
+  // Silent at once, and until JogDeck starts again: what is in the buffers is
+  // cut off and every sound after it is refused (write() returns false, after
+  // waiting as long as the samples would have played, so a task that feeds
+  // the speaker in a loop does not spin). powerOff() and sleep() start with it.
+  void silence();
+  bool silenced() const { return _muted; }
+
  private:
   struct Sound {
     uint32_t       round;        // sounds from before the last stop() are skipped
@@ -74,6 +81,8 @@ class JogDeckSpeaker {
   std::atomic<uint32_t> _round{0};
   std::atomic<int>      _waiting{0};           // sounds not finished yet
   std::atomic<uint32_t> _quietAt{0};           // when the last one is really over
+  std::atomic<bool>     _muted{false};         // silence(): no more sound until a restart
+  bool                  _cut = false;          // silence() stopped the channel
 };
 
 #endif  // JOGDECK_SPEAKER_H
