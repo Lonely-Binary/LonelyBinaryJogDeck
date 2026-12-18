@@ -3,6 +3,10 @@
 What changed in each version of the Lonely Binary JogDeck library, newest first.
 Version numbers follow [Semantic Versioning](https://semver.org): a new feature raises the middle number, a fix raises the last one.
 
+## 0.7.1 · 2026-12-18
+- Power off and sleep are silent at once: the speaker stops before the goodbye screen, even when another task of the program keeps sending it sound (Radio did, so it played on until the screen was dark). New: `JogDeck.speaker.silence()`; after it `write()` refuses sound (it waits as long as the sound would have played, so a feeding task does not spin), `tone()` and `playWav()` return false.
+- Charging while off: plugging in a charger wakes JogDeck into a charging view instead of the program. The battery fills on the screen for 10 s (UP or DOWN shows it again) and the RGB light breathes in teal; a press in starts the program. Charged: FULL and a green light for a minute, then off again. Unplugged: off again at once. Powering off (or `sleep()`) while it charges goes straight to the view. `~charge` on Serial shows it for testing. A battery that is already full does not make the charger signal, so plugging in then shows nothing.
+
 ## 0.7.0 · 2026-12-17
 - A settings menu on JogDeck itself, in every program with `JogDeckSettings` or `JogDeckApps`: hold the wheel in for 3 seconds. A ring fills from 0.6 s; when it is full the menu opens. Cards, one at a time: UP / DOWN move, press opens, hold goes back.
   - Wi-Fi: the saved networks with their signal, press one to use it now; nearby networks (open ones join at once, a password is typed letter by letter with the wheel or on the phone); forget a network.

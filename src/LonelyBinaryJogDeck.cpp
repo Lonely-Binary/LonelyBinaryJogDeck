@@ -33,6 +33,10 @@ static void passTrial() {
 // Stays in memory during deep sleep
 RTC_DATA_ATTR static int64_t sleptAt = 0;
 RTC_DATA_ATTR static bool poweredOff = false;      // the last sleep was powerOff()
+// What the last sleep was waiting for, so that the charging view can sleep the same way again
+RTC_DATA_ATTR static uint64_t sleepPins = 0;
+RTC_DATA_ATTR static int64_t sleepUntil = 0;       // clockSeconds() of its timer, 0 = none
+RTC_DATA_ATTR static uint8_t chargeNext = 0;       // after a restart: 1 the charging view, 2 its test
 
 // Seconds on a clock that keeps going during deep sleep
 static int64_t clockSeconds() {
@@ -67,6 +71,7 @@ bool JogDeckClass::begin(uint8_t rotation) {
     }
   }
   display.setRotation(rotation);
+  if (_chargeMode) chargeView();     // on a charger while off: returns only to start the program
   return true;
 }
 
@@ -84,6 +89,7 @@ JogEvent JogDeckClass::jog() {
       return JOG_NONE;
     }
     if (cmd && !strcmp(cmd, "off")) powerOff();
+    if (cmd && !strcmp(cmd, "charge")) showCharging();
   }
   uint8_t  pin = digitalRead(JOGDECK_PIN_UP)       ? JOGDECK_PIN_UP
                  : digitalRead(JOGDECK_PIN_DOWN)   ? JOGDECK_PIN_DOWN
@@ -374,6 +380,7 @@ void JogDeckClass::sleep(uint32_t wakeAfterSeconds) {
 // Everything off, and deep sleep until one of wakePins goes HIGH (a press: the
 // board pulls the wheel's pins down, and the wheel connects them to 3.3 V)
 void JogDeckClass::deepSleep(uint64_t wakePins, uint32_t wakeAfterSeconds) {
+  speaker.silence();                 // first: not a sound more
   passTrial();                       // it got far enough to sleep: it works
   speaker.end();
 
@@ -399,20 +406,202 @@ void JogDeckClass::deepSleep(uint64_t wakePins, uint32_t wakeAfterSeconds) {
   delay(1);
   holdPin(JOGDECK_PIN_RGB, LOW);
 
-  // The board drives these two, so just disconnect them
+  // The board drives this one, so just disconnect it
   rtc_gpio_isolate((gpio_num_t)JOGDECK_PIN_BATTERY);
-  rtc_gpio_isolate((gpio_num_t)JOGDECK_PIN_CHARGING);
 
   // Wait until the wheel is let go, or it would wake us straight away
   while (digitalRead(JOGDECK_PIN_UP) || digitalRead(JOGDECK_PIN_CENTER)) delay(10);
   delay(50);
 
-  sleptAt = clockSeconds();
+  if (!_chargeMode) sleptAt = clockSeconds();       // back from the charging view: the same sleep
+  sleepPins = wakePins;
+  sleepUntil = wakeAfterSeconds ? clockSeconds() + wakeAfterSeconds : 0;
+
+  // On a charger now (the charger's CHRG pin is LOW): it would wake at once.
+  // There is USB power, so show the charging view instead (a restart, so that
+  // nothing of the program is left running).
+  pinMode(JOGDECK_PIN_CHARGING, INPUT_PULLUP);
+  delay(2);
+  if (digitalRead(JOGDECK_PIN_CHARGING) == LOW) {
+    chargeNext = 1;
+    Serial.println("JogDeck: charging, so the charging view instead of sleep");
+    Serial.flush();
+    esp_restart();
+  }
+
   Serial.flush();
   gpio_deep_sleep_hold_en();
   esp_sleep_enable_ext1_wakeup(wakePins, ESP_EXT1_WAKEUP_ANY_HIGH);
+  // ...and a charger plugged in: CHRG goes LOW (it has no pull-up of its own)
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)JOGDECK_PIN_CHARGING, 0);
+  rtc_gpio_pullup_en((gpio_num_t)JOGDECK_PIN_CHARGING);
+  rtc_gpio_pulldown_dis((gpio_num_t)JOGDECK_PIN_CHARGING);
   if (wakeAfterSeconds) esp_sleep_enable_timer_wakeup(wakeAfterSeconds * 1000000ULL);
   esp_deep_sleep_start();
+}
+
+// ── The charging view ────────────────────────────────────────────────────────
+
+static const lb_color_t C_TEAL = LB_RGB(0x14, 0x89, 0x8F), C_TEAL_DARK = LB_RGB(0x11, 0x7A, 0x80),
+                        C_MUTED = LB_RGB(140, 160, 160);
+
+// A battery on the left (filled to tenths 0 - 10), the words on the right
+void JogDeckClass::drawCharge(bool full, int percent, int tenths) {
+  LB_Display &d = display;
+  d.fillScreen(LB_BLACK);
+  const int16_t X = 14, Y = 16, W = 80, H = 44;
+  d.drawRect(X, Y, W, H, C_TEAL_DARK);
+  d.drawRect(X + 1, Y + 1, W - 2, H - 2, C_TEAL_DARK);
+  d.fillRect(X + W, Y + 13, 6, H - 26, C_TEAL_DARK);
+  int16_t inner = W - 8;
+  if (tenths > 0) d.fillRect(X + 4, Y + 4, inner * (tenths > 10 ? 10 : tenths) / 10, H - 8, C_TEAL);
+  d.drawFastVLine(116, 10, 56, C_TEAL_DARK);
+  d.setFont(&LB_Font8x16);
+  d.setTextSize(1);
+  d.setTextColor(C_TEAL);
+  d.drawString(full ? "FULL" : "CHARGING", 128, 6);
+  d.setTextSize(2);
+  d.setTextColor(LB_WHITE);
+  char pct[8];
+  snprintf(pct, sizeof pct, "%d%%", full ? 100 : percent);
+  d.drawString(pct, 128, 24);
+  d.setTextSize(1);
+  d.setTextColor(C_MUTED);
+  d.drawString(full ? "Unplug any time" : "Press in to start", 128, 58);
+  d.flush();
+}
+
+// While off on a charger: the battery fills on the screen for 10 s (UP or DOWN
+// shows it again), the RGB light breathes. Returns when the wheel is pressed in
+// (or the timer of a sleep() is over): the program starts. Charged full: FULL,
+// the light green for a minute, then off again; unplugged: off again at once.
+void JogDeckClass::chargeView() {
+  const uint32_t SHOW_MS = 10000, FULL_SHOW_MS = 4000, FULL_LED_MS = 60000, ENDED_MS = 2000;
+  const float FULL_VOLTS = 4.12f;
+  const uint8_t LIGHT = 40;                          // the screen's light, percent
+  bool demo = _chargeMode == 2;
+  uint32_t start = millis(), shownAt = start, endedSince = 0, fullAt = 0, frameAt = 0, readAt = 0, pressSince = 0;
+  bool full = false, lit = true;
+  int percent = batteryPercent(), tenths = percent / 10;
+  Serial.println(demo ? "JogDeck: charging view (test: 20 s as if charging; ~c starts the program)"
+                      : "JogDeck: charging (press the wheel in to start the program)");
+  brightness(LIGHT);
+  drawCharge(false, percent, tenths);
+
+  for (;;) {
+    uint32_t now = millis();
+
+    // The program starts: a press in (or "~c"), or the timer of the sleep() is over
+    const char *cmd = serialCommand();
+    bool go = cmd && !strcmp(cmd, "c");
+    if (digitalRead(JOGDECK_PIN_CENTER)) {
+      if (!pressSince) pressSince = now;
+      if (now - pressSince >= 30) go = true;
+    } else {
+      pressSince = 0;
+    }
+    if (go) {
+      _wokeBy = WOKE_CENTER;
+      break;
+    }
+    if (sleepUntil && clockSeconds() >= sleepUntil) {
+      _wokeBy = WOKE_TIMER;
+      break;
+    }
+
+    // UP or DOWN: the screen again
+    bool look = digitalRead(JOGDECK_PIN_UP) || digitalRead(JOGDECK_PIN_DOWN) ||
+                (cmd && (!strcmp(cmd, "u") || !strcmp(cmd, "d")));
+    if (look) {
+      shownAt = now;
+      if (!lit) { brightness(LIGHT); lit = true; frameAt = 0; }
+    }
+
+    // Still charging? (CHRG is LOW while it charges; allow it a moment, it may flicker)
+    bool charging = digitalRead(JOGDECK_PIN_CHARGING) == LOW || (demo && now - start < 20000);
+    if (charging) {
+      endedSince = 0;
+      if (full) {                                    // it started again
+        full = false;
+        shownAt = now;
+        if (!lit) { brightness(LIGHT); lit = true; }
+      }
+    } else if (!full) {
+      if (!endedSince) endedSince = now;
+      if (now - endedSince >= ENDED_MS) {
+        float v = batteryVolts();
+        if (v >= FULL_VOLTS) {
+          Serial.printf("JogDeck: charged (%.2f V)\n", v);
+          full = true;
+          fullAt = shownAt = now;
+          if (!lit) { brightness(LIGHT); lit = true; }
+          drawCharge(true, 100, 10);
+          rgb(0, 40, 0);
+        } else {
+          Serial.printf("JogDeck: charger unplugged (%.2f V), off again\n", v);
+          break;                                     // to sleep, below
+        }
+      }
+    } else if (now - fullAt >= FULL_LED_MS) {
+      break;                                         // to sleep, below
+    }
+
+    // The screen: the battery fills from where it is, over and over
+    if (lit && now - shownAt >= (full ? FULL_SHOW_MS : SHOW_MS)) {
+      brightness(0);
+      lit = false;
+    }
+    if (!full && lit && now - frameAt >= 400) {
+      frameAt = now;
+      if (now - readAt >= 5000) {
+        readAt = now;
+        percent = batteryPercent();
+      }
+      int from = percent / 10;
+      tenths = tenths >= 10 ? from : tenths + 1;
+      drawCharge(false, percent, tenths);
+    }
+
+    // The RGB light breathes slowly while it charges (teal), steady green when full
+    if (!full) {
+      float k = 0.5f - 0.5f * cosf((now % 4000) * 2 * (float)PI / 4000);
+      rgb(0, 4 + 30 * k, 4 + 32 * k);
+    }
+    delay(10);
+  }
+
+  if (_wokeBy == WOKE_NOT) {                         // off again, as before
+    rgb(0, 0, 0);
+    uint64_t pins = sleepPins ? sleepPins : 1ULL << JOGDECK_PIN_CENTER;
+    int64_t left = sleepUntil ? sleepUntil - clockSeconds() : 0;
+    deepSleep(pins, sleepUntil ? (uint32_t)(left > 1 ? left : 1) : 0);
+  }
+
+  // The program starts, as after a wake: the press is not a command
+  Serial.println("JogDeck: starting the program");
+  _chargeMode = 0;
+  rgb(0, 0, 0);
+  display.fillScreen(LB_BLACK);
+  display.flush();
+  brightness(100);
+  _fromOff = poweredOff;
+  poweredOff = false;
+  _wakeHeld = true;
+  int64_t sl = clockSeconds() - sleptAt;
+  _slept = sl > 0 ? sl : 0;
+  _lastTouch = millis();
+}
+
+void JogDeckClass::showCharging() {
+  speaker.silence();
+  if (esp_wifi_stop) esp_wifi_stop();
+  sleepPins = 1ULL << JOGDECK_PIN_CENTER;
+  sleepUntil = 0;
+  sleptAt = clockSeconds();
+  poweredOff = true;
+  chargeNext = 2;
+  Serial.flush();
+  esp_restart();
 }
 
 // ── Power off ────────────────────────────────────────────────────────────────
@@ -448,9 +637,9 @@ void JogDeckClass::powerOff() {
   static bool going = false;         // once, even if onPowerOff calls jog()
   if (going) return;
   going = true;
+  speaker.silence();                            // first: not a sound more, even from other tasks
   Serial.println("JogDeck: powering off (press the wheel in to start again)");
   if (_offFn) _offFn();
-  speaker.stop();
 
   uint8_t was = _brightness;
   if (was < 25) brightness(was = 60);           // a dark screen still shows the goodbye
@@ -484,12 +673,16 @@ void JogDeckClass::unlockPins() {
   for (uint8_t pin : lockedPins) gpio_hold_dis((gpio_num_t)pin);
   rtc_gpio_deinit((gpio_num_t)JOGDECK_PIN_UP);
   rtc_gpio_deinit((gpio_num_t)JOGDECK_PIN_CENTER);
+  rtc_gpio_deinit((gpio_num_t)JOGDECK_PIN_CHARGING);
 
   static bool first = true;          // what woke us: only at the first begin()
   if (!first) return;
   first = false;
   bool off = poweredOff;
-  poweredOff = false;
+  // The charging view after a restart from deepSleep() or "~charge" (not after power-on)
+  esp_reset_reason_t why = esp_reset_reason();
+  uint8_t charge = why == ESP_RST_SW ? chargeNext : 0;
+  chargeNext = 0;
   switch (esp_sleep_get_wakeup_cause()) {
     case ESP_SLEEP_WAKEUP_EXT1:
       _fromOff = off;
@@ -498,9 +691,18 @@ void JogDeckClass::unlockPins() {
     case ESP_SLEEP_WAKEUP_TIMER:
       _wokeBy = WOKE_TIMER;
       break;
+    case ESP_SLEEP_WAKEUP_EXT0:      // a charger was plugged in
+      charge = 1;
+      break;
     default:
-      return;
+      break;
   }
+  if (charge) {
+    _chargeMode = charge;            // begin() shows the charging view; poweredOff is kept for it
+    return;
+  }
+  poweredOff = false;
+  if (_wokeBy == WOKE_NOT) return;
   _wakeHeld = true;
   int64_t s = clockSeconds() - sleptAt;
   _slept = s > 0 ? s : 0;

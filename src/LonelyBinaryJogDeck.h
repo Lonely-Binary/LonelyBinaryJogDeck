@@ -29,7 +29,7 @@
 #define LONELY_BINARY_JOGDECK_H
 
 // This library's version: the same number as library.properties and CHANGELOG.md
-#define JOGDECK_LIBRARY_VERSION "0.7.0"
+#define JOGDECK_LIBRARY_VERSION "0.7.1"
 
 #include <Arduino.h>
 #include <LonelyBinaryDisplay.h>
@@ -119,9 +119,10 @@ class JogDeckClass {
   bool upAtStart() const { return _upAtStart; }
 
   // ── Power off ──────────────────────────────────────────────────────────
-  // JogDeck has no power switch; this is the next best thing. A short
-  // goodbye on the screen, the light fades out, sound, LED, Wi-Fi and the
-  // screen are switched off, and it waits until the wheel is let go. Then
+  // JogDeck has no power switch; this is the next best thing. The speaker
+  // goes quiet at once, then a short goodbye on the screen, the light fades
+  // out, LED, Wi-Fi and the screen are switched off, and it waits until the
+  // wheel is let go. Then
   // deep sleep, until the wheel is pressed in (UP and DOWN do not wake it,
   // so a bump in a bag does not either). The press starts the sketch again
   // from setup(); settings and Wi-Fi are kept as always. Also on USB power.
@@ -140,6 +141,17 @@ class JogDeckClass {
   bool wokeFromPowerOff() const { return _fromOff; }
   // The press that wakes JogDeck (from powerOff() or sleep()) is not a
   // command: jog() and held() see nothing until it is let go.
+  //
+  // Charging while off: plugging in a charger wakes JogDeck (the charger's
+  // CHRG pin goes LOW), and begin() shows a charging view instead of starting
+  // the program: the battery fills on the screen for 10 s (UP or DOWN shows
+  // it again), the RGB light breathes in teal. A press in starts the program.
+  // Charged: FULL, the light green for a minute, then off again. Unplugged:
+  // off again at once. Powering off (or sleep()) while it charges goes
+  // straight to the charging view. A battery that is already full does not
+  // pull CHRG low, so plugging in then shows nothing.
+  // "~charge" on Serial shows the view (for 20 s as if charging) for testing.
+  void showCharging();
 
   // ── The settings menu ──────────────────────────────────────────────────
   // In a program with JogDeckSettings or JogDeckApps, holding the wheel in
@@ -182,6 +194,8 @@ class JogDeckClass {
   void restoreScreen();
   void runMenu();
   void goodbye();
+  void chargeView();
+  void drawCharge(bool full, int percent, int tenths);
   void deepSleep(uint64_t wakePins, uint32_t wakeAfterSeconds);
 
   void   (*_menuFn)() = nullptr;
@@ -203,6 +217,7 @@ class JogDeckClass {
   uint32_t _slept = 0;
   bool     _upAtStart = false;
   bool     _fromOff = false;
+  uint8_t  _chargeMode = 0;                    // 1: the charging view at begin(), 2: its test
   bool     _wakeHeld = false;                  // held(): the wake press is not let go yet
   void   (*_offFn)() = nullptr;
   uint32_t _autoOffMs = 0;

@@ -139,9 +139,23 @@ a bag does not either.
 In every program with the [settings menu](#settings-menu-on-jogdeck): hold the wheel in for 3
 seconds, **Power off**, press. `~off` on Serial does the same.
 
+- The speaker goes quiet first, before the goodbye, even if another task of the program keeps
+  sending it sound (`JogDeck.speaker.silence()`; `sleep()` starts with it too).
 - On USB it switches off too. The USB serial port goes away while it is off; press the wheel in
   before uploading, or hold BOOT and press RESET. The battery still charges while it is off: the
   charger works without the ESP32-S3.
+
+**Charging while off.** Plug in a charger while JogDeck is off (or asleep) and it wakes into a
+charging view instead of the program: the battery fills on the screen for 10 seconds, then the
+screen goes dark and the RGB light breathes slowly in teal while it charges. UP or DOWN shows the
+screen again; a press in starts the program (the press is not passed on to it).
+
+- Charged: **FULL**, and the light is green for a minute; then off again.
+- Unplugged before it is full: off again at once.
+- Powering off (or `sleep()`) while it charges goes straight to the charging view.
+- A battery that is already full does not make the charger signal, so plugging that in shows nothing.
+- The percentage is read while it charges, so it shows higher than the battery really is.
+- `~charge` on Serial shows the view for testing (20 seconds as if charging; `~c` starts the program).
 - Off is deep sleep, not a cut-off: a little current still flows. Some of it is fixed by the board:
   the battery-voltage divider (two 100 kΩ resistors, so about 20 µA at 4.2 V), the 3.3 V regulator
   of the battery, the speaker amplifier, which has no off pin (it gets no clock or data while
