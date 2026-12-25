@@ -7,7 +7,12 @@
 #include <Update.h>
 #include <Preferences.h>
 #include <esp_ota_ops.h>
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)   // Arduino core 4.x no longer ships mbedtls/sha256.h
+#include <SHA2Builder.h>
+#else
 #include <mbedtls/sha256.h>
+#endif
 
 JogDeckAppsClass JogDeckApps;
 
@@ -440,6 +445,22 @@ static String getPiece(const char *url, uint32_t at, uint32_t len, uint32_t tota
   return got == len ? String() : String("The download stalled");
 }
 
+// SHA-256 of a download, on core 3.x (mbedTLS) and 4.x (the core's own builder)
+struct Sha256 {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+  SHA256Builder s;
+  Sha256() { s.begin(); }
+  void add(const uint8_t *d, size_t n) { s.add(d, n); }
+  void finish(uint8_t *out) { s.calculate(); s.getBytes(out); }
+#else
+  mbedtls_sha256_context s;
+  Sha256() { mbedtls_sha256_init(&s); mbedtls_sha256_starts(&s, 0); }
+  ~Sha256() { mbedtls_sha256_free(&s); }
+  void add(const uint8_t *d, size_t n) { mbedtls_sha256_update(&s, d, n); }
+  void finish(uint8_t *out) { mbedtls_sha256_finish(&s, out); }
+#endif
+};
+
 bool JogDeckAppsClass::download(const JogDeckApp &a) {
   Serial.printf("Apps: installing %s %s (%u bytes)\n", a.id, a.version, (unsigned)a.size);
   progress(a, 0, "GETTING");
@@ -450,9 +471,7 @@ bool JogDeckAppsClass::download(const JogDeckApp &a) {
     free(piece);
     return false;
   }
-  mbedtls_sha256_context sha;
-  mbedtls_sha256_init(&sha);
-  mbedtls_sha256_starts(&sha, 0);
+  Sha256 sha;
   bool ok = true;
   int shown = -1, retries = 0;
   uint32_t t0 = millis();
@@ -473,7 +492,7 @@ bool JogDeckAppsClass::download(const JogDeckApp &a) {
       ok = false;
       break;
     }
-    mbedtls_sha256_update(&sha, piece, len);
+    sha.add(piece, len);
     if (Update.write(piece, len) != len) {
       snprintf(_error, sizeof(_error), "Write failed: %s", Update.errorString());
       ok = false;
@@ -489,8 +508,7 @@ bool JogDeckAppsClass::download(const JogDeckApp &a) {
   }
   free(piece);
   uint8_t digest[32];
-  mbedtls_sha256_finish(&sha, digest);
-  mbedtls_sha256_free(&sha);
+  sha.finish(digest);
   if (ok) {
     char hex[65];
     for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", digest[i]);
